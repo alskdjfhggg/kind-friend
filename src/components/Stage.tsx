@@ -1,0 +1,647 @@
+import { memo, useEffect, useReducer, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { PixelCat, PixelGlyph, PixelPlush, PixelPuddle, PixelShadow } from "./Sprites";
+import { DecorArt, LizardArt } from "./Decor";
+import { decorShapes, MENU_DECOR, type DecorKind } from "../core/decor";
+import { PX } from "../core/pixel";
+import { catTarget, plushTarget, type CatAnim, type PlushAnim } from "../core/rig";
+import { isTauri, setupOverlay, startDesktopWatch, startHitTesting } from "../core/window";
+import { U, type Clone, type World } from "../core/world";
+
+interface StageProps {
+  world: World;
+  onQuit: () => void;
+}
+
+interface Press {
+  target: "cat" | "plush";
+  id: number;
+  x: number;
+  y: number;
+  dragging: boolean;
+}
+
+const DRAG_PX = 6;
+
+const DOUBLE_CLICK_MS = 340;
+
+const MENU_HEIGHT = 88 + 5 * 34 + 14;
+
+const QUIET_KEY = "deskpet.quiet";
+const DECOR_KEY = "deskpet.decor";
+const DECOR_NAMES: Record<DecorKind, string> = { tank: "Fish tank", bed: "Cat bed", tree: "Tree", tower: "Cat tower", garden: "Garden", flower: "Flower" };
+
+/** How far a decor pops in / shrinks out (a temporary one grows and then withers away). */
+function decorPop(born: number, die: number, now: number): number {
+  const a = Math.min(1, Math.max(0, (now - born) / 0.45));
+  const grow = a <= 0 ? 0 : a >= 1 ? 1 : 1 + 2.70158 * (a - 1) ** 3 + 1.70158 * (a - 1) ** 2;
+  const out = Math.min(1, Math.max(0, (die - now) / 0.6));
+  return Math.max(0, grow) * out;
+}
+
+/** particles with a second frame (flapping, tumbling, glowing): frames per second */
+const FLIP: Record<string, number> = { butterfly: 7, petal: 3, leaf: 2.5, firefly: 1.5 };
+
+/** One cat of a swarm; it only redraws when its animation frame changes. */
+const CloneCat = memo(function CloneCat({ anim, frame, v }: { anim: CatAnim; frame: number; v: number }) {
+  const t = frame / 8;
+  // marching: the stride follows the distance covered
+  const tg = catTarget(anim, { t, ph: t * Math.abs(v) * 0.1, air: 0, jumpStage: "air", v: Math.abs(v) });
+  return <PixelCat pose={tg.pose} eyes={frame % 29 === 0 ? "blink" : tg.eyes} tongue={tg.tongue} />;
+});
+
+const CloneBunny = memo(function CloneBunny({ anim, frame, muscle }: { anim: PlushAnim; frame: number; muscle: boolean }) {
+  const t = frame / 8;
+  const tg = plushTarget(anim, { t });
+  return <PixelPlush pose={tg.pose} eyes={tg.eyes} mouth={tg.mouth} rot={0} shadow={false} muscle={muscle} />;
+});
+
+/** The muscle bunny swells with an overshoot, holds its pose, then deflates. */
+function flexScale(t: number, dur: number, h: number): number {
+  const top = Math.max(1.6, Math.min(4, (h * 0.46) / 120));
+  const a = Math.min(1, Math.max(0, t / 0.5)) - 1;
+  const grow = t >= 0.5 ? 1 : 1 + 2.70158 * a * a * a + 1.70158 * a * a;
+  const out = Math.min(1, Math.max(0, (dur - t) / 0.7));
+  const ease = out * out * (3 - 2 * out);
+  return 1 + (top - 1) * Math.max(0, grow) * ease;
+}
+
+/** Pops in with an overshoot, shrinks away at the end. */
+function popScale(cl: Clone, now: number): number {
+  const a = (now - cl.born) / 0.38;
+  if (a <= 0) return 0;
+  const x = Math.min(1, a) - 1;
+  const grow = a >= 1 ? 1 : 1 + 2.70158 * x * x * x + 1.70158 * x * x;
+  const out = Math.min(1, Math.max(0, (cl.die - now) / 0.3));
+  return Math.max(0, grow) * out;
+}
+
+export function Stage({ world, onQuit }: StageProps) {
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const press = useRef<Press | null>(null);
+  const lastClick = useRef({ t: -1e9, x: 0, y: 0 });
+  const lastPlushClick = useRef({ t: -1e9, x: 0, y: 0 });
+  const lastRight = useRef({ t: -1e9, x: 0, y: 0 });
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const menuTimer = useRef<number | undefined>(undefined);
+  const menuOpen = useRef(false);
+  menuOpen.current = menu !== null;
+  const [quiet, setQuiet] = useState(() => localStorage.getItem(QUIET_KEY) === "1");
+
+  useEffect(() => {
+    world.setQuiet(quiet);
+    localStorage.setItem(QUIET_KEY, quiet ? "1" : "0");
+  }, [world, quiet]);
+
+  // animation loop
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    const loop = (now: number) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      if (!document.hidden) {
+        world.update(dt);
+        redraw();
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [world]);
+
+  // keep the world as big as the window
+  useEffect(() => {
+    const fit = () => world.setBounds(window.innerWidth, window.innerHeight);
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [world]);
+
+  // the background things the user picked come back where they were left
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(DECOR_KEY) ?? "[]");
+      if (Array.isArray(saved) && !world.decor.some((d) => !d.temp)) world.importDecor(saved);
+    } catch {
+      /* nothing saved */
+    }
+    world.onDecorChange = () => localStorage.setItem(DECOR_KEY, JSON.stringify(world.exportDecor()));
+    return () => {
+      world.onDecorChange = null;
+    };
+  }, [world]);
+
+  // dragging a piece of decor along the floor
+  const decorDrag = useRef<{ id: number; dx: number } | null>(null);
+  const decorDown = (id: number, x: number) => (e: RPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const d = world.decor.find((q) => q.id === id);
+    decorDrag.current = { id, dx: d ? d.x - e.clientX : 0 };
+    void x;
+    setMenu(null);
+  };
+  const decorMove = (e: RPointerEvent<HTMLDivElement>) => {
+    const dr = decorDrag.current;
+    if (dr) world.moveDecor(dr.id, e.clientX + dr.dx);
+  };
+  const decorUp = (e: RPointerEvent<HTMLDivElement>) => {
+    const dr = decorDrag.current;
+    decorDrag.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (dr) world.dropDecor(dr.id);
+  };
+
+  // pointer tracking (browser / dev mode; in Tauri the cursor is polled globally)
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      world.setCursor(e.clientX, e.clientY);
+      world.lastPointerX = e.clientX;
+    };
+    window.addEventListener("pointermove", move);
+    return () => window.removeEventListener("pointermove", move);
+  }, [world]);
+
+  // Tauri: full-screen overlay that is click-through except over the pets
+  useEffect(() => {
+    if (!isTauri()) return;
+    let stop: (() => void) | undefined;
+    let stopWatch: (() => void) | undefined;
+    let cancelled = false;
+    void setupOverlay()
+      .then((overlay) => {
+        if (!overlay || cancelled) return;
+        world.setBounds(window.innerWidth, window.innerHeight);
+        stop = startHitTesting(
+          overlay,
+          (x, y) => isOverInteractive(world, x, y),
+          (x, y) => {
+            world.setCursor(x, y);
+            world.lastPointerX = x;
+          },
+          () => press.current !== null || menuOpen.current,
+        );
+        stopWatch = startDesktopWatch(overlay, {
+          onFront: (l) => world.setLedge(l),
+          watched: () => world.perchId,
+          onWatched: (l) => world.setPerchLedge(l),
+          onKeys: (n) => world.addKeys(n),
+          wantWindows: () => world.wantsWindows,
+          onWindows: (ls) => world.setWindows(ls),
+        });
+      })
+      .catch((err: unknown) => console.error("初始化桌面覆盖层失败", err));
+    return () => {
+      cancelled = true;
+      stop?.();
+      stopWatch?.();
+    };
+  }, [world]);
+
+  // the time of day (sleepy at night) and the season (what the weather brings)
+  useEffect(() => {
+    const tick = () => {
+      const d = new Date();
+      world.setClock(d.getHours(), d.getMonth() + 1);
+    };
+    tick();
+    const id = window.setInterval(tick, 30000);
+    return () => window.clearInterval(id);
+  }, [world]);
+
+  // browser / dev mode: typing in the page counts as typing (in Tauri, keys are counted globally)
+  useEffect(() => {
+    if (isTauri()) return;
+    const key = () => world.addKeys(1);
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [world]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(null);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  const down = (target: "cat" | "plush") => (e: RPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    press.current = { target, id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false };
+    world.lastPointerX = e.clientX;
+    setMenu(null);
+  };
+
+  const move = (e: RPointerEvent<HTMLDivElement>) => {
+    const p = press.current;
+    if (!p) return;
+    if (!p.dragging) {
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_PX) return;
+      p.dragging = true;
+      if (p.target === "cat") world.grabCat(e.clientX, e.clientY);
+      else world.grabPlush(e.clientX, e.clientY);
+    }
+    if (p.target === "cat") world.moveHeld(e.clientX, e.clientY);
+    else world.movePlush(e.clientX, e.clientY);
+  };
+
+  const up = (e: RPointerEvent<HTMLDivElement>) => {
+    const p = press.current;
+    press.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    if (!p) return;
+    world.lastPointerX = e.clientX;
+    if (p.dragging) {
+      if (p.target === "cat") world.releaseCat();
+      else world.releasePlush();
+    } else if (p.target === "cat") {
+      // a second click right after the first one: bunny time
+      const now = performance.now();
+      const last = lastClick.current;
+      if (now - last.t < DOUBLE_CLICK_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
+        lastClick.current = { t: -1e9, x: 0, y: 0 };
+        world.bunnyTime();
+      } else {
+        lastClick.current = { t: now, x: e.clientX, y: e.clientY };
+        world.petCat();
+      }
+    } else {
+      // double-click the bunny: muscle flex
+      const now = performance.now();
+      const last = lastPlushClick.current;
+      if (now - last.t < DOUBLE_CLICK_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
+        lastPlushClick.current = { t: -1e9, x: 0, y: 0 };
+        world.flexBunny();
+      } else {
+        lastPlushClick.current = { t: now, x: e.clientX, y: e.clientY };
+        world.pokePlush();
+      }
+    }
+  };
+
+  const context = (e: React.MouseEvent) => {
+    e.preventDefault();
+    // two right-clicks in a row force a surprise
+    const now = performance.now();
+    const last = lastRight.current;
+    if (now - last.t < 480 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) {
+      lastRight.current = { t: -1e9, x: 0, y: 0 };
+      setMenu(null);
+      world.forceEgg();
+      return;
+    }
+    lastRight.current = { t: now, x: e.clientX, y: e.clientY };
+    setMenu({ x: e.clientX, y: e.clientY });
+  };
+
+  const cat = world.cat;
+  // height above whatever it is over: the window top once it is up there, else the floor
+  const lift = cat.z >= cat.perch ? cat.z - cat.perch : cat.z;
+  const plush = world.plush;
+  const pos = world.catDrawPos();
+  // carried over the top of a window: where it would land
+  const over = world.heldLedge();
+  const lie = Math.abs(Math.sin((plush.rot * Math.PI) / 180));
+  const plushVisible = plush.present && (plush.mode === "free" || plush.mode === "held");
+  const carry = cat.carrying;
+  const hug = cat.hugging;
+  const t = cat.animT;
+  const catBox = world.catBox();
+  const plushBox = world.plushBox();
+  const snap = (v: number) => Math.round(v / PX) * PX;
+
+  // surprises: size changes, melting (squashed flat, plus a puddle), glitching, a shaking screen
+  const now = world.now;
+  const size = cat.size;
+  const melt = cat.melt;
+  const glitch = cat.glitch;
+  // melting: the cat sags and runs down through the floor line (clipped there) into a puddle
+  const catScaleX = cat.sx * size * (1 + 0.5 * melt);
+  const catScaleY = Math.max(0.05, size * (1 - 0.35 * melt));
+  const sink = Math.max(0, melt) * 215;
+  const peeking = cat.act.k === "melt" && melt > 0.97;
+  const eyeLook = Math.max(-1, Math.min(1, (world.cursor.x - pos.x) / 240));
+  const jx = glitch ? Math.round(Math.sin(now * 83) * 12 * glitch) : 0;
+  const jy = glitch ? Math.round(Math.cos(now * 61) * 5 * glitch) : 0;
+  const shake = world.shake;
+
+  const menuStyle = menu
+    ? { left: Math.min(menu.x, world.w - 190), top: Math.max(8, Math.min(menu.y, world.h - MENU_HEIGHT)) }
+    : undefined;
+
+  const act = (fn: () => void) => () => {
+    fn();
+    setMenu(null);
+  };
+
+  return (
+    <div
+      className="stage"
+      style={shake > 0.3 ? { transform: `translate(${Math.round(Math.sin(now * 71) * shake)}px, ${Math.round(Math.cos(now * 53) * shake * 0.7)}px)` } : undefined}
+    >
+      {/* the background: tank, bed, trees... (the pets are in front of all of it) */}
+      {world.decor.map((d) => {
+        if (now < d.born) return null;
+        const k = d.temp ? decorPop(d.born, d.die, now) : decorPop(d.born, Infinity, now);
+        if (k <= 0.001) return null;
+        const frame = Math.floor(now * 8);
+        const base: React.CSSProperties = {
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: 0,
+          height: 0,
+          transformOrigin: "0 0",
+          transform: `translate(${snap(d.x)}px, ${snap(d.y)}px) scale(${k})`,
+        };
+        return (
+          <div key={d.id}>
+            <div style={{ ...base, zIndex: d.carried ? 6 : 0 }}>
+              <DecorArt kind={d.kind} v={d.v} frame={frame} layer="back" />
+              {!d.carried &&
+                !d.temp &&
+                decorShapes(d).map((s, i) => (
+                  <div
+                    key={i}
+                    data-hit
+                    onPointerDown={decorDown(d.id, d.x)}
+                    onPointerMove={decorMove}
+                    onPointerUp={decorUp}
+                    onPointerCancel={decorUp}
+                    onContextMenu={(e) => {
+                      e.stopPropagation();
+                      context(e);
+                    }}
+                    style={{ position: "absolute", left: s.x, top: s.y, width: s.w, height: s.h, borderRadius: s.round ? "50%" : 0, pointerEvents: "auto", cursor: "grab" }}
+                  />
+                ))}
+            </div>
+            {d.kind === "bed" && (
+              <div style={{ ...base, zIndex: 5 }}>
+                <DecorArt kind="bed" v={d.v} frame={0} layer="front" />
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {world.lizard && (
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: 0,
+            height: 0,
+            transformOrigin: "0 0",
+            zIndex: 2,
+            transform: `translate(${snap(world.lizard.x)}px, ${snap(world.lizard.y)}px) rotate(${world.lizard.rot}deg) scale(${world.lizard.flip * 1.7}, 1.7)`,
+          }}
+        >
+          <LizardArt frame={Math.floor(world.lizard.t * 14)} moving={Math.round(world.lizard.moving * 4) / 4} />
+        </div>
+      )}
+
+      {world.clones.map((cl) => {
+        const k = popScale(cl, now);
+        if (k <= 0) return null;
+        return (
+          <div
+            key={cl.id}
+            className="actor"
+            style={{
+              transform: `translate(${snap(cl.x)}px, ${snap(cl.y)}px) rotate(${cl.rot}deg) scale(${cl.facing * cl.scale * k}, ${cl.scale * k})`,
+              zIndex: 1,
+            }}
+          >
+            {cl.bunny ? (
+              <CloneBunny anim={cl.panim} frame={Math.floor((now + cl.phase) * 8)} muscle={!!cl.muscle} />
+            ) : (
+              <CloneCat anim={cl.anim} frame={Math.floor((now + cl.phase) * 8)} v={cl.vx} />
+            )}
+          </div>
+        );
+      })}
+
+      {cat.surface === "floor" && melt > 0.03 && (
+        <div className="actor" style={{ transform: `translate(${snap(pos.x)}px, ${snap(pos.y)}px)`, zIndex: 4 }}>
+          <PixelPuddle m={melt} t={Math.floor(now * 12) / 12} eyes={peeking ? 1 : 0} look={eyeLook} blink={now % 3.7 < 0.16} />
+        </div>
+      )}
+
+      {plushVisible && (
+        <div
+          className="actor"
+          style={{
+            transform: `translate(${snap(plush.x)}px, ${snap(plush.y + 17 * U * lie)}px) scale(${plush.over?.anim === "flex" ? flexScale(plush.over.t, plush.over.dur, world.h) : 1})`,
+            // in front of the cat while being nuzzled, used as a pillow or grabbing at the tail
+            zIndex: plush.mode === "held" ? 20 : plush.over?.anim === "flex" ? 25 : cat.act.k === "nuzzle" || cat.act.k === "pillow" || cat.act.k === "tailtease" ? 4 : 2,
+          }}
+        >
+          <PixelPlush
+            pose={plush.pose}
+            eyes={plush.eyes}
+            mouth={plush.mouth}
+            rot={plush.rot}
+            shadow={plush.mode === "free" && plush.rot === 0}
+            muscle={plush.over?.anim === "flex" || plush.anim === "flex"}
+          />
+        </div>
+      )}
+
+      <div
+        className="actor"
+        style={{
+          transform: `translate(${snap(pos.x) + jx}px, ${snap(pos.y) + jy}px) rotate(${cat.rot}deg) scale(${catScaleX}, ${catScaleY})`,
+          zIndex: cat.held ? 21 : 3,
+          opacity: glitch > 0 && Math.sin(now * 37) < -0.35 ? 0.3 : 1,
+          filter: glitch > 0 && Math.sin(now * 47) > 0.25 ? "invert(1)" : undefined,
+        }}
+      >
+        {/* contact shadow stays on the surface while the cat jumps (pos is already lifted by z) */}
+        <div style={{ clipPath: melt > 0.001 ? "inset(-700px -700px 0px -700px)" : undefined }}>
+        <div style={{ transform: sink > 0.5 ? `translateY(${sink}px)` : undefined }}>
+        {!cat.held && melt < 0.1 && (
+          <div style={{ position: "absolute", left: 0, top: snap(lift) }}>
+            <PixelShadow cx={cat.pose.body[0] + 4} rx={Math.max(30, 74 - lift * 0.12)} />
+          </div>
+        )}
+        {over && (
+          <div style={{ position: "absolute", left: 0, top: snap(over.y - pos.y), opacity: over.armed ? 1 : 0.45 }}>
+            <PixelShadow cx={cat.pose.body[0] + 4} rx={60} />
+          </div>
+        )}
+        <PixelCat
+          pose={cat.pose}
+          eyes={cat.eyes}
+          tongue={cat.tongue}
+          opts={{
+            carry: carry && cat.carryStyle === "mouth" ? { pose: plush.pose, eyes: plush.eyes, mouth: plush.mouth, wobble: Math.sin(t * 5) * 7 } : undefined,
+            ride: carry && cat.carryStyle === "back" ? { pose: plush.pose, eyes: plush.eyes, mouth: plush.mouth } : undefined,
+            hat: carry && cat.carryStyle === "head" ? { pose: plush.pose, eyes: plush.eyes, mouth: plush.mouth } : undefined,
+            hug: hug ? { pose: plush.pose, eyes: plush.eyes, mouth: plush.mouth } : undefined,
+            tail: cat.tail,
+            spin: cat.spin,
+          }}
+        />
+        </div>
+        </div>
+      </div>
+
+      {/* invisible grab areas: the pets themselves are canvases with transparent corners */}
+      {plushBox && (
+        <div
+          className="grab hitbox"
+          style={{ left: plushBox.x0, top: plushBox.y0, width: plushBox.x1 - plushBox.x0, height: plushBox.y1 - plushBox.y0, zIndex: plush.mode === "held" ? 22 : 5 }}
+          onPointerDown={down("plush")}
+          onPointerMove={move}
+          onPointerUp={up}
+          onContextMenu={context}
+        />
+      )}
+      <div
+        className="grab hitbox"
+        style={{ left: catBox.x0, top: catBox.y0, width: catBox.x1 - catBox.x0, height: catBox.y1 - catBox.y0, zIndex: cat.held ? 23 : 6 }}
+        onPointerDown={down("cat")}
+        onPointerMove={move}
+        onPointerUp={up}
+        onContextMenu={context}
+      />
+
+      {world.particles.map((q) => {
+        const k = q.life / q.max;
+        const wob = q.sw ? Math.sin(q.ph + (q.max - q.life) * 4) * q.sw : 0;
+        return (
+          <div
+            key={q.id}
+            className="particle"
+            style={{ transform: `translate(${snap(q.x + wob)}px, ${snap(q.y)}px) translate(-50%, -50%)`, opacity: Math.min(1, k * 2.2) }}
+          >
+            <PixelGlyph name={FLIP[q.kind] && Math.floor((q.max - q.life) * FLIP[q.kind]) % 2 ? q.kind + "2" : q.kind} scale={Math.max(2, Math.min(6, Math.round(q.size * PX)))} />
+          </div>
+        );
+      })}
+
+      {menu && (
+        <div
+          className="menu"
+          data-hit
+          style={menuStyle}
+          onPointerEnter={() => window.clearTimeout(menuTimer.current)}
+          onPointerLeave={() => {
+            menuTimer.current = window.setTimeout(() => setMenu(null), 1400);
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <button onClick={act(() => setQuiet((q) => !q))}>
+            Quiet mode<span className="check">{quiet ? "✓" : ""}</span>
+          </button>
+          <hr />
+          {MENU_DECOR.map((k) => (
+            <button key={k} onClick={act(() => world.toggleDecor(k))}>
+              {DECOR_NAMES[k]}
+              <span className="check">{world.hasDecor(k) ? "✓" : ""}</span>
+            </button>
+          ))}
+          <hr />
+          <button onClick={act(onQuit)}>Quit</button>
+        </div>
+      )}
+
+      {world.fx?.k === "disco" && (() => {
+        const f = world.fx!;
+        const fade = Math.min(1, f.t / 0.6, (f.dur - f.t) / 0.8);
+        const beat = 0.65 + 0.35 * Math.abs(Math.sin(now * 5.2));
+        return (
+          <>
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                pointerEvents: "none",
+                zIndex: 0,
+                opacity: Math.max(0, fade) * beat,
+                mixBlendMode: "screen",
+                background: `conic-gradient(from ${(now * 70) % 360}deg at 50% 100%, rgba(255,70,150,.42), transparent 10%, rgba(70,170,255,.42) 22%, transparent 34%, rgba(255,230,90,.38) 46%, transparent 58%, rgba(90,255,170,.4) 70%, transparent 82%, rgba(255,70,150,.42))`,
+              }}
+            />
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                pointerEvents: "none",
+                zIndex: 0,
+                opacity: Math.max(0, fade) * 0.5,
+                mixBlendMode: "screen",
+                background: `conic-gradient(from ${(-now * 55) % 360}deg at 50% 0%, rgba(120,90,255,.4), transparent 12%, rgba(255,120,60,.36) 28%, transparent 40%, rgba(60,255,220,.34) 56%, transparent 68%, rgba(255,90,200,.38) 82%, transparent 94%, rgba(120,90,255,.4))`,
+              }}
+            />
+          </>
+        );
+      })()}
+
+      {world.voidMode && (
+        <div
+          data-hit
+          onPointerDown={(e) => {
+            e.preventDefault();
+            world.dismissVoid();
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{ position: "absolute", inset: 0, zIndex: 80, background: "#000", cursor: "pointer" }}
+        >
+          {/* two red eyes looking left and right, blinking */}
+          {(() => {
+            const look = Math.sin(now * 0.7) * 22;
+            const blink = now % 3.4 < 0.16;
+            const h = blink ? 4 : 14;
+            const cy = world.h * 0.42;
+            const cx = world.w * 0.5;
+            return (
+              <>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: cx - 38 + look,
+                    top: cy - h / 2,
+                    width: 10,
+                    height: h,
+                    background: "#ff2a35",
+                    boxShadow: "0 0 0 2px #1a0508",
+                  }}
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    left: cx + 28 + look,
+                    top: cy - h / 2,
+                    width: 10,
+                    height: h,
+                    background: "#ff2a35",
+                    boxShadow: "0 0 0 2px #1a0508",
+                  }}
+                />
+              </>
+            );
+          })()}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Is the (window-relative) point over a pet, a menu or the task panel? */
+function isOverInteractive(world: World, x: number, y: number): boolean {
+  if (world.voidMode) return true;
+  const pad = 6;
+  const boxes = [world.catBox(), world.plushBox()];
+  for (const b of boxes) {
+    if (b && x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && y <= b.y1 + pad) return true;
+  }
+  for (const el of document.querySelectorAll("[data-hit]")) {
+    const r = el.getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+  }
+  return false;
+}

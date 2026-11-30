@@ -1,0 +1,116 @@
+:root {
+  --ink: #1b1422;
+  font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+  color-scheme: light;
+  -webkit-font-smoothing: none;
+  user-select: none;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+.app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- stage ---------- */
+
+.stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.actor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.hitbox {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.grab {
+  cursor: grab;
+}
+
+.grab:active {
+  cursor: grabbing;
+}
+
+/* a thin light rim so the pure black cat stays visible on dark wallpapers */
+.actor canvas {
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.9)) drop-shadow(0 0 3px rgba(255, 255, 255, 0.35));
+}
+
+.particle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  line-height: 1;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+/* right-click menu: hard pixel edges */
+.menu {
+  position: absolute;
+  z-index: 40;
+  width: 140px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 3px solid var(--ink);
+  box-shadow: 4px 4px 0 rgba(27, 20, 34, 0.35);
+  pointer-events: auto;
+}
+
+.menu button {
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  padding: 7px 12px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.menu button:hover {
+  background: var(--ink);
+  color: #fff;
+}
+
+.menu hr {
+  width: 100%;
+  margin: 0;
+  border: none;
+  border-top: 3px solid var(--ink);
+}
