@@ -38,6 +38,7 @@ pub fn start(app: AppHandle) {
         return;
     }
     std::thread::spawn(move || {
+        log_line(&app, format!("start {}", env!("CARGO_PKG_VERSION")));
         std::thread::sleep(FIRST_CHECK);
         // the check made right after launch installs at once: opening the pet is the update moment
         let mut at_launch = true;
@@ -60,7 +61,9 @@ pub fn start(app: AppHandle) {
                         }
                     }
                     // on Windows this starts the installer and exits; we only get here on failure
-                    if update.install(&bytes).is_err() {
+                    log_line(&app, format!("installing {}", update.version));
+                    if let Err(e) = update.install(&bytes) {
+                        log_line(&app, format!("install failed: {e}"));
                         if let Some(p) = cache_file(&app) {
                             let _ = std::fs::remove_file(p);
                         }
@@ -112,14 +115,17 @@ async fn find(app: &AppHandle) -> Found {
     for (manifest, prefix) in sources(app) {
         let Ok(updater) = app
             .updater_builder()
-            .endpoints(vec![manifest])
+            .endpoints(vec![manifest.clone()])
             .and_then(|b| b.timeout(CHECK_TIMEOUT).build())
         else {
+            log_line(app, format!("builder failed for {manifest}"));
             continue;
         };
         match updater.check().await {
             Ok(Some(mut update)) => {
+                log_line(app, format!("new version {} via {manifest}", update.version));
                 if let Some(bytes) = read_cache(app).filter(|b| update.verify(b).is_ok()) {
+                    log_line(app, "using cached package");
                     return Found::Ready { update, bytes, cached: true };
                 }
                 if !prefix.is_empty() && update.download_url.host_str() == Some("github.com") {
@@ -128,17 +134,27 @@ async fn find(app: &AppHandle) -> Found {
                     }
                 }
                 update.timeout = Some(DOWNLOAD_TIMEOUT);
-                if let Ok(bytes) = update.download(|_, _| {}, || {}).await {
-                    // a proxy that answers with an error page must not poison the cache
-                    if update.verify(&bytes).is_ok() {
-                        write_cache(app, &bytes);
-                        return Found::Ready { update, bytes, cached: false };
+                match update.download(|_, _| {}, || {}).await {
+                    Ok(bytes) => {
+                        // a proxy that answers with an error page must not poison the cache
+                        match update.verify(&bytes) {
+                            Ok(()) => {
+                                log_line(app, format!("downloaded {} bytes via {prefix}", bytes.len()));
+                                write_cache(app, &bytes);
+                                return Found::Ready { update, bytes, cached: false };
+                            }
+                            Err(e) => log_line(app, format!("verify failed via {manifest}: {e}")),
+                        }
                     }
+                    Err(e) => log_line(app, format!("download failed via {manifest}: {e}")),
                 }
             }
             // keep going: a mirror that missed a sync must not hide a newer release elsewhere
-            Ok(None) => found = Found::Nothing,
-            Err(_) => {}
+            Ok(None) => {
+                log_line(app, format!("up to date via {manifest}"));
+                found = Found::Nothing;
+            }
+            Err(e) => log_line(app, format!("check failed via {manifest}: {e}")),
         }
     }
     found
@@ -146,6 +162,28 @@ async fn find(app: &AppHandle) -> Found {
 
 fn cache_file(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_cache_dir().ok()?.join("pending-update.bin"))
+}
+
+/// One line per event in `update.log` next to the cached package, so a failed update leaves a trace.
+/// The file is restarted once it grows past about 200 KB.
+fn log_line(app: &AppHandle, msg: impl AsRef<str>) {
+    let Some(p) = app.path().app_cache_dir().ok().map(|d| d.join("update.log")) else {
+        return;
+    };
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::metadata(&p).map(|m| m.len() > 200_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&p);
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        use std::io::Write;
+        let _ = writeln!(f, "{secs} {}", msg.as_ref());
+    }
 }
 
 fn read_cache(app: &AppHandle) -> Option<Vec<u8>> {
