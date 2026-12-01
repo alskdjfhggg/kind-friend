@@ -938,11 +938,13 @@ describe("surprises", () => {
       let n = 0;
       let was = false;
       let last = 0;
-      run(w, 300, (world) => {
-        if (world.clones.length > 0 && !was && last > 0) gaps.push(world.now - last);
-        if (world.clones.length > 0 && !was) last = world.now;
+      run(w, 600, (world) => {
         const on = world.clones.length > 0 || world.cat.sizeTo !== 1 || world.cat.act.k === "melt" || world.cat.act.k === "glitch";
-        if (on && !was) n++;
+        if (on && !was) {
+          if (last > 0) gaps.push(world.now - last);
+          last = world.now;
+          n++;
+        }
         was = on;
         expect(finite(world)).toBe(true);
       });
@@ -1262,10 +1264,32 @@ describe("Christmas, the bed and the surprise timing", () => {
     expect(w.bedK).toBe(0);
   }, 60000);
 
-  it("a real session always has a surprise within the first five minutes, then about one every eight", () => {
+  it("a real session always has a surprise within the first five minutes, then about one every five", () => {
     const w = new World(Math.random, 1280, 720);
     expect(w["firstEggT"]).toBeGreaterThanOrEqual(40);
     expect(w["firstEggT"]).toBeLessThanOrEqual(290);
-    expect(w["eggMean"]).toBe(480);
+    expect(w["eggMean"]).toBe(300);
+  });
+
+  it("a Christmas tree comes back as a surprise only when there is none, and a rare tank holds something rare", () => {
+    const w = new World(seeded(5), 1280, 720);
+    w["eggMean"] = 1e12;
+    for (let i = 0; i < 40 * 30 && !w["eggReady"](); i++) w.update(DT);
+    expect(w.hasXmas()).toBe(false);
+    expect(w.egg("xmas")).toBe(true);
+    expect(w.hasXmas()).toBe(true);
+    expect(w.decor.filter((d) => d.kind === "tree").length).toBe(1);
+
+    for (const seed of [6, 7, 8, 9]) {
+      const q = new World(seeded(seed), 1280, 720);
+      q["eggMean"] = 1e12;
+      for (let i = 0; i < 40 * 30 && !q["eggReady"](); i++) q.update(DT);
+      expect(q.egg("raretank")).toBe(true);
+      const tank = q.decor.find((d) => d.kind === "tank");
+      expect(tank).toBeDefined();
+      expect(tank!.temp).toBe(true);
+      expect(tank!.v % 3).toBe(2);
+      expect(tankSetup(tank!.v).fish.some((f) => f.species >= 4)).toBe(true);
+    }
   });
 });

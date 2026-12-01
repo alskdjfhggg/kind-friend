@@ -127,10 +127,10 @@ export function Stage({ world, onQuit }: StageProps) {
       const raw = localStorage.getItem(DECOR_KEY);
       const saved = JSON.parse(raw ?? "[]");
       if (Array.isArray(saved) && !world.decor.some((d) => !d.temp)) world.importDecor(saved);
-      // the very first time it is opened there is always a Christmas tree (and everyone is in a Santa hat)
-      if (raw === null) {
-        const tree = world.addDecor("tree", { v: xmasVariant(Math.random), x: world.w * (0.62 + Math.random() * 0.25) });
-        void tree;
+      // every time it is opened there is a Christmas tree (and everyone is in a Santa hat), unless one is already standing.
+      // Put away from the menu it stays away until the next start-up, or until it turns up again as a random surprise.
+      if (!world.hasXmas()) {
+        world.addDecor("tree", { v: xmasVariant(Math.random), x: world.w * (0.62 + Math.random() * 0.25) });
         localStorage.setItem(DECOR_KEY, JSON.stringify(world.exportDecor()));
       }
     } catch {

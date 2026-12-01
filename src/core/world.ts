@@ -26,7 +26,7 @@ import {
   type PlushPose,
   type TailState,
 } from "./rig";
-import { decorShapes, decorSize, towerSpec, treeSpec, type Decor, type DecorKind } from "./decor";
+import { decorShapes, decorSize, RARE_SPECIES, tankSetup, towerSpec, treeSpec, xmasVariant, type Decor, type DecorKind } from "./decor";
 
 /** Ledge ids at or above this belong to decor (a cat tower), not to desktop windows. */
 const TOWER_LEDGE = 1_000_000;
@@ -265,7 +265,9 @@ export type EggKind =
   | "bubbles"
   | "butterflies"
   | "fireflies"
-  | "snowfall";
+  | "snowfall"
+  | "xmas"
+  | "raretank";
 
 /** Background surprises: they run for a while on their own, the cat carries on as usual. */
 export type AmbientKind = "thunder" | "heartrain" | "choir" | "bubbles" | "butterflies";
@@ -567,8 +569,8 @@ export class World {
   /** the extra cats of a swarm */
   clones: Clone[] = [];
   /** surprises come at random: on average one every this many seconds (a chance each second, so gaps vary) */
-  /** average seconds between random surprises (~10 minutes) */
-  private eggMean = 480;
+  /** average seconds between random surprises (~5 minutes) */
+  private eggMean = 300;
   /** a surprise that was asked for (nine pokes) but has to wait for a good moment: seconds left to wait */
   private eggPending = 0;
   /** how long a size change still has to last, and the bunny's next fidget */
@@ -2431,6 +2433,9 @@ export class World {
         ["butterflies", 1.2],
         ["fireflies", 1.2],
         ["snowfall", 1.2],
+        // a Christmas tree comes back (with the Santa hats) when it has been put away
+        ["xmas", this.hasXmas() ? 0 : 3],
+        ["raretank", 2],
       ]);
     switch (k) {
       case "swarm":
@@ -2498,6 +2503,12 @@ export class World {
       case "snowfall":
         this.weather = { kind: "snow", until: this.time + 26 };
         this.setAct("skywatch", { dur: 12, n: 0 });
+        break;
+      case "xmas":
+        this.startXmas();
+        break;
+      case "raretank":
+        this.startRareTank();
         break;
     }
     return true;
@@ -3209,6 +3220,41 @@ export class World {
     let x = this.rng() * this.w;
     for (let i = 0; i < 8 && Math.abs(x - c.x) < 320; i++) x = this.rng() * this.w;
     const d = this.addDecor("tank", { x, temp: true, life: 36 });
+    this.poof(d.x, this.floorY - d.h / 2);
+    if (!this.startDecorVisit(d)) this.setAct("alert", { dur: 1.6 });
+  }
+
+  /** A fish tank with something rare in it (octopus, mermaid, blowfish, seahorse or jellyfish) turns up for a while. */
+  private startRareTank(): void {
+    const c = this.cat;
+    let x = this.rng() * this.w;
+    for (let i = 0; i < 8 && Math.abs(x - c.x) < 320; i++) x = this.rng() * this.w;
+    const species = RARE_SPECIES[Math.floor(this.rng() * RARE_SPECIES.length)];
+    // the biggest tank size (v % 3 === 2) that happens to hold that creature
+    const start = Math.floor(this.rng() * 2000);
+    let v = 2;
+    for (let i = 0; i < 4000; i++) {
+      const cand = 2 + 3 * (start + i);
+      if (tankSetup(cand).fish.some((f) => f.species === species)) {
+        v = cand;
+        break;
+      }
+    }
+    const d = this.addDecor("tank", { x, v, temp: true, life: 60 });
+    this.poof(d.x, this.floorY - d.h / 2);
+    if (!this.startDecorVisit(d)) this.setAct("alert", { dur: 1.6 });
+  }
+
+  /** A Christmas tree is put up (if there is none yet): the cat and the bunny put on Santa hats and the cat goes to look. */
+  private startXmas(): void {
+    const c = this.cat;
+    if (this.hasXmas()) {
+      this.setAct("alert", { dur: 1.2 });
+      return;
+    }
+    let x = this.rng() * this.w;
+    for (let i = 0; i < 8 && Math.abs(x - c.x) < 320; i++) x = this.rng() * this.w;
+    const d = this.addDecor("tree", { x, v: xmasVariant(this.rng) });
     this.poof(d.x, this.floorY - d.h / 2);
     if (!this.startDecorVisit(d)) this.setAct("alert", { dur: 1.6 });
   }
