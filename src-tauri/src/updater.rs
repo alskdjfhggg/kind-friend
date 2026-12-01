@@ -17,7 +17,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 /// `tauri.conf.json`, which is tried last and is never rewritten).
 const MIRRORS: &[&str] = &["https://ghfast.top/", "https://gh-proxy.com/"];
 
-const FIRST_CHECK: Duration = Duration::from_secs(8);
+const FIRST_CHECK: Duration = Duration::from_secs(3);
 const RECHECK: Duration = Duration::from_secs(4 * 60 * 60);
 const RETRY: Duration = Duration::from_secs(30 * 60);
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -39,6 +39,8 @@ pub fn start(app: AppHandle) {
     }
     std::thread::spawn(move || {
         std::thread::sleep(FIRST_CHECK);
+        // the check made right after launch installs at once: opening the pet is the update moment
+        let mut at_launch = true;
         loop {
             let wait = match tauri::async_runtime::block_on(find(&app)) {
                 Found::Nothing => {
@@ -52,7 +54,7 @@ pub fn start(app: AppHandle) {
                     let _ = app.emit("update-ready", update.version.clone());
                     // a package fetched in an earlier run goes in at once (the pet has only just
                     // appeared); a fresh one waits until the user has stepped away
-                    if !cached {
+                    if !cached && !at_launch {
                         while idle_for() < IDLE {
                             std::thread::sleep(Duration::from_secs(30));
                         }
@@ -66,6 +68,7 @@ pub fn start(app: AppHandle) {
                     RETRY
                 }
             };
+            at_launch = false;
             std::thread::sleep(wait);
         }
     });

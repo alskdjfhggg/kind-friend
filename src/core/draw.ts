@@ -24,6 +24,35 @@ const PINK = "#ff94c8";
 const PINK_EDGE = "#c4548a";
 const INK = "#0b0a0f";
 
+/** Holiday dress-up: set while a Christmas tree is up (everybody wears a Santa hat). */
+export const festive = { santa: false };
+const HAT_RED = "#d8262f";
+const HAT_WHITE = "#ffffff";
+
+/** A Santa hat in head space: the base sits on top of the head, the tip flops over to the back. */
+function santaHat(s: PixelSurface, mh: Mat, bunny: boolean, redrawEars: () => void): void {
+  const poly = (pts: [number, number][]) => (c: CanvasRenderingContext2D) => {
+    c.beginPath();
+    pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+    c.closePath();
+    c.fill();
+  };
+  const cone: [number, number][] = bunny
+    ? [[-19, -64], [19, -66], [11, -88], [-4, -104], [-24, -100], [-30, -88], [-18, -80]]
+    : [[-25, -26], [25, -30], [12, -52], [-8, -68], [-34, -62], [-40, -48], [-28, -40]];
+  const band = bunny ? { x: 0, y: -65, rx: 22, ry: 6, rot: -3 } : { x: 0, y: -28, rx: 28, ry: 7, rot: -4 };
+  const pom = bunny ? { x: -30, y: -90, r: 6.5 } : { x: -40, y: -50, r: 7.5 };
+  s.fill(inM(mh, poly(cone)), HAT_RED);
+  // a little shading down the back of the cone
+  s.fill(
+    inM(mh, poly(bunny ? [[-18, -80], [-30, -88], [-24, -100], [-12, -90]] : [[-28, -40], [-40, -48], [-34, -62], [-20, -50]])),
+    "#a81c26",
+  );
+  redrawEars();
+  s.fill(inM(mh, (c) => fillEllipse(c, band.x, band.y, band.rx, band.ry, band.rot)), HAT_WHITE);
+  s.fill(inM(mh, (c) => fillEllipse(c, pom.x, pom.y, pom.r, pom.r)), HAT_WHITE);
+}
+
 /* ---------------------------------------------------------------- cat eyes */
 /** Tiny hand-made eye bitmaps. R bright red, r dim red. */
 const CAT_EYES: Record<Eyes, { l: readonly string[]; r?: readonly string[] }> = {
@@ -65,7 +94,7 @@ function leg(c: CanvasRenderingContext2D, hx: number, hy: number, fx: number, fy
   fillEllipse(c, fx + 5, fy - 5.5, 12.5, 8);
 }
 
-function catHeadShape(c: CanvasRenderingContext2D, pose: CatPose): void {
+function catHeadShape(c: CanvasRenderingContext2D, pose: CatPose, earsOnly = false): void {
   for (const s of [-1, 1]) {
     c.save();
     const rot = pose.ears[s === -1 ? 0 : 1] * s;
@@ -83,7 +112,7 @@ function catHeadShape(c: CanvasRenderingContext2D, pose: CatPose): void {
     c.stroke();
     c.restore();
   }
-  fillEllipse(c, 0, 0, 43, 36);
+  if (!earsOnly) fillEllipse(c, 0, 0, 43, 36);
 }
 
 /** Eyes, mouth and tongue, stamped as pixels. `mh` maps head-space to rig space. */
@@ -169,6 +198,7 @@ export function drawCat(s: PixelSurface, pose: CatPose, eyes: Eyes, tongue: numb
 
   s.fill(inM(mh, (c) => catHeadShape(c, pose)), FUR);
   catFace(s, mh, pose, eyes, tongue);
+  if (festive.santa) santaHat(s, mh, false, () => s.fill(inM(mh, (c) => catHeadShape(c, pose, true)), FUR));
 
   if (opts.carry) {
     // held sideways by the middle, like a stick: head forward, feet trailing under the chin
@@ -353,6 +383,17 @@ export function drawPlush(s: PixelSurface, m0: Mat, pose: PlushPose, eyes: Plush
   // tiny black bow tie
   const [bx, by] = at(m, tilt * 0.12, -37.5);
   s.stamp(small ? ["K.K", "KKK"] : ["KK.KK", "KKKKK", "KK.KK"], bx, by, PLUSH_PAL);
+
+  if (festive.santa) {
+    santaHat(s, mh, true, () => {
+      const ears: Part[] = [];
+      for (const sd of [-1, 1]) {
+        const me = mh.translate(sd * 11, -66).rotate(pose.ears[sd === -1 ? 0 : 1] * sd);
+        ears.push(part(me, 0, -19, 7.6, 21, PINK));
+      }
+      s.sprite(ears, PINK_EDGE);
+    });
+  }
 }
 
 /* ---------------------------------------------------------------- glyphs */
