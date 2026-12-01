@@ -1,7 +1,8 @@
 import { memo, useEffect, useReducer, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { PixelCat, PixelGlyph, PixelPlush, PixelPuddle, PixelShadow } from "./Sprites";
 import { DecorArt, LizardArt } from "./Decor";
-import { decorShapes, MENU_DECOR, type DecorKind } from "../core/decor";
+import { decorShapes, MENU_DECOR, xmasVariant, type DecorKind } from "../core/decor";
+import { festive } from "../core/draw";
 import { PX } from "../core/pixel";
 import { catTarget, plushTarget, type CatAnim, type PlushAnim } from "../core/rig";
 import { isTauri, setupOverlay, startDesktopWatch, startHitTesting, viewScale } from "../core/window";
@@ -23,6 +24,8 @@ interface Press {
 const DRAG_PX = 6;
 
 const DOUBLE_CLICK_MS = 340;
+/** the bunny's double click is a bit more forgiving (Windows' own double click is about 500 ms) */
+const BUNNY_DOUBLE_CLICK_MS = 600;
 
 const MENU_HEIGHT = 88 + 5 * 34 + 14;
 const WEB_MENU_HEIGHT = 7 * 43 + 24;
@@ -121,8 +124,15 @@ export function Stage({ world, onQuit }: StageProps) {
   // the background things the user picked come back where they were left
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(DECOR_KEY) ?? "[]");
+      const raw = localStorage.getItem(DECOR_KEY);
+      const saved = JSON.parse(raw ?? "[]");
       if (Array.isArray(saved) && !world.decor.some((d) => !d.temp)) world.importDecor(saved);
+      // the very first time it is opened there is always a Christmas tree (and everyone is in a Santa hat)
+      if (raw === null) {
+        const tree = world.addDecor("tree", { v: xmasVariant(Math.random), x: world.w * (0.62 + Math.random() * 0.25) });
+        void tree;
+        localStorage.setItem(DECOR_KEY, JSON.stringify(world.exportDecor()));
+      }
     } catch {
       /* nothing saved */
     }
@@ -269,9 +279,10 @@ export function Stage({ world, onQuit }: StageProps) {
       }
     } else {
       // double-click the bunny: muscle flex
+      // two clicks on the bunny (a little apart is fine): it always flexes
       const now = performance.now();
       const last = lastPlushClick.current;
-      if (now - last.t < DOUBLE_CLICK_MS && Math.hypot((e.clientX / viewScale()) - last.x, (e.clientY / viewScale()) - last.y) < 24) {
+      if (now - last.t < BUNNY_DOUBLE_CLICK_MS && Math.hypot((e.clientX / viewScale()) - last.x, (e.clientY / viewScale()) - last.y) < 60) {
         lastPlushClick.current = { t: -1e9, x: 0, y: 0 };
         world.flexBunny();
       } else {
@@ -319,6 +330,20 @@ export function Stage({ world, onQuit }: StageProps) {
   const glitch = cat.glitch;
   // melting: the cat sags and runs down through the floor line (clipped there) into a puddle
   const catScaleX = cat.sx * size * (1 + 0.5 * melt);
+  festive.santa = world.hasXmas();
+  // curled up in a bed: whatever sticks out past the bed walls is hidden (in the cat's own flipped space)
+  let bedClip: string | undefined;
+  if (world.bedK > 0.001) {
+    const k = world.bedK;
+    const x0 = pos.x - 3000 + (world.bedX0 - (pos.x - 3000)) * k;
+    const x1 = pos.x + 3000 + (world.bedX1 - (pos.x + 3000)) * k;
+    const sxv = Math.abs(cat.sx * size) < 0.08 ? 0.08 : cat.sx * size;
+    const a = (x0 - pos.x) / sxv;
+    const b = (x1 - pos.x) / sxv;
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    bedClip = `polygon(${lo}px -4000px, ${hi}px -4000px, ${hi}px 4000px, ${lo}px 4000px)`;
+  }
   const catScaleY = Math.max(0.05, size * (1 - 0.35 * melt));
   const sink = Math.max(0, melt) * 215;
   const peeking = cat.act.k === "melt" && melt > 0.97;
@@ -373,7 +398,7 @@ export function Stage({ world, onQuit }: StageProps) {
           transformOrigin: "0 0",
           // a flower the cat is bringing lies across its mouth: stem in the mouth, bloom out in front
           transform: d.carried
-            ? `translate(${snap(d.x)}px, ${snap(d.y)}px) scale(${(d.dir ?? 1) * k}, ${k}) translate(-20px, 0) rotate(90deg)`
+            ? `translate(${snap(d.x)}px, ${snap(d.y)}px) scale(${(d.dir ?? 1) * k}, ${k}) translate(-12px, 0) rotate(${90 + (d.tilt ?? 0)}deg)`
             : `translate(${snap(d.x)}px, ${snap(d.y)}px) scale(${k})`,
         };
         return (
@@ -478,6 +503,7 @@ export function Stage({ world, onQuit }: StageProps) {
           zIndex: cat.held ? 21 : 3,
           opacity: glitch > 0 && Math.sin(now * 37) < -0.35 ? 0.3 : 1,
           filter: glitch > 0 && Math.sin(now * 47) > 0.25 ? "invert(1)" : undefined,
+          clipPath: bedClip,
         }}
       >
         {/* contact shadow stays on the surface while the cat jumps (pos is already lifted by z) */}
@@ -584,6 +610,8 @@ export function Stage({ world, onQuit }: StageProps) {
           {web ? <button onClick={act(() => world.forceEgg())}>Surprise!</button> : <button onClick={act(onQuit)}>Quit</button>}
         </div>
       )}
+
+      {world.flash > 0.02 && <div style={{ position: "absolute", inset: 0, background: "#fff", opacity: Math.min(1, world.flash * 0.9), pointerEvents: "none", zIndex: 70 }} />}
 
       {world.fx?.k === "disco" && (() => {
         const f = world.fx!;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gardenSpec, towerSpec, treeSpec } from "./decor";
+import { gardenSpec, tankSetup, towerSpec, treeSpec, xmasVariant } from "./decor";
 import { World, type ActKind, type Surface } from "./world";
 import {
   catTarget,
@@ -757,7 +757,7 @@ describe("surprises", () => {
   }
 
   it("every surprise happens, stays sane, and cleans up after itself", () => {
-    for (const kind of ["swarm", "rain", "melt", "giant", "tiny", "glitch", "parade", "bunnies", "void", "flexbunny", "chase", "fireworks", "meteor", "disco", "aquarium", "garden", "lizard", "gift"] as const) {
+    for (const kind of ["swarm", "rain", "melt", "giant", "tiny", "glitch", "parade", "bunnies", "void", "flexbunny", "chase", "fireworks", "meteor", "disco", "aquarium", "garden", "lizard", "gift", "thunder", "heartrain", "choir", "bubbles", "butterflies", "fireflies", "snowfall"] as const) {
       const w = ready(5);
       expect(w.egg(kind)).toBe(true);
       if (kind === "void") {
@@ -776,6 +776,8 @@ describe("surprises", () => {
       let maxSize = 1;
       let minSize = 1;
       let maxMelt = 0;
+      let maxFlash = 0;
+      let maxBits = 0;
       let maxClones = 0;
       run(w, 60, (world) => {
         expect(finite(world)).toBe(true);
@@ -783,6 +785,9 @@ describe("surprises", () => {
         maxSize = Math.max(maxSize, world.cat.size);
         minSize = Math.min(minSize, world.cat.size);
         maxMelt = Math.max(maxMelt, world.cat.melt);
+        maxFlash = Math.max(maxFlash, world.flash);
+        maxBits = Math.max(maxBits, world.particles.length);
+        if ((kind === "fireflies" || kind === "snowfall") && world["weather"]) expect(world["weather"].kind).toBe(kind === "fireflies" ? "firefly" : "snow");
         maxClones = Math.max(maxClones, world.clones.length);
         // a giant cat stays on the screen
         if (world.cat.size > 2) {
@@ -801,6 +806,9 @@ describe("surprises", () => {
       if (kind === "melt") expect(maxMelt).toBeGreaterThan(0.9);
       if (kind === "giant") expect(maxSize).toBeGreaterThan(2.3);
       if (kind === "tiny") expect(minSize).toBeLessThan(0.55);
+      if (kind === "thunder") expect(maxFlash).toBeGreaterThan(0.5);
+      if (["thunder", "heartrain", "bubbles", "butterflies", "choir"].includes(kind)) expect(maxBits).toBeGreaterThan(3);
+      expect(w.ambient).toBeNull();
       // ...and afterwards everything is back to normal
       expect(w.clones.length).toBe(0);
       expect(w.fx).toBeNull();
@@ -908,6 +916,8 @@ describe("surprises", () => {
           world.voidMode ||
           world.fx !== null ||
           world.lizard !== null ||
+          world.ambient !== null ||
+          world["weather"] !== null ||
           world.decor.length > 0 ||
           world.plush.over?.anim === "flex"
         )
@@ -1087,7 +1097,7 @@ describe("background decor, the lizard and gifts", () => {
     });
     expect(w.lizard).toBeNull();
     expect(moved).toBeGreaterThan(40);
-    expect(w["lizardT"]).toBeGreaterThanOrEqual(600);
+    expect(w["lizardT"]).toBeGreaterThanOrEqual(60);
     expect(maxY).toBeLessThanOrEqual(w.floorY + 1);
     expect(minY).toBeGreaterThan(-1);
   }, 30000);
@@ -1141,6 +1151,24 @@ describe("background decor, the lizard and gifts", () => {
 
 
 describe("decor variety", () => {
+  it("now and then a tank holds something rare: octopus, mermaid, blowfish, seahorse, jellyfish", () => {
+    const seen = new Set<number>();
+    let withRare = 0;
+    const N = 1000;
+    for (let v = 0; v < N; v++) {
+      const rare = tankSetup(v).fish.filter((f) => f.species >= 4);
+      if (rare.length) withRare++;
+      for (const f of rare) {
+        seen.add(f.species);
+        // big creatures stay inside the glass
+        expect(Math.abs(f.cx - 0.5) + f.amp).toBeLessThan(0.45);
+      }
+    }
+    expect([...seen].sort()).toEqual([4, 5, 6, 7, 8]);
+    expect(withRare / N).toBeGreaterThan(0.15);
+    expect(withRare / N).toBeLessThan(0.4);
+  });
+
   it("trees, towers and gardens come in many looks, all with sensible sizes", () => {
     const shapes = new Set<string>();
     const pals = new Set<number>();
@@ -1204,4 +1232,40 @@ describe("decor variety", () => {
     expect(Math.max(...scales)).toBeGreaterThan(4);
     expect(Math.max(...scales)).toBeLessThanOrEqual(10.01);
   }, 60000);
+});
+
+describe("Christmas, the bed and the surprise timing", () => {
+  it("a Christmas tree variant is always a Christmas tree, and the world knows it is up", () => {
+    const v = xmasVariant(seeded(5));
+    expect(treeSpec(v).shape).toBe("xmas");
+    const w = new World(seeded(1), 1280, 720);
+    expect(w.hasXmas()).toBe(false);
+    w.addDecor("tree", { v, x: 800 });
+    run(w, 1);
+    expect(w.hasXmas()).toBe(true);
+  });
+
+  it("a cat curled up in a bed is tucked in behind its walls, and let out again", () => {
+    const w = new World(seeded(2), 1280, 720);
+    w["eggMean"] = 1e12;
+    w["lizardT"] = 1e12;
+    const bed = w.addDecor("bed", { x: 500, v: 1 });
+    expect(w["startDecorVisit"](bed)).toBe(true);
+    let tucked = false;
+    run(w, 40, (world) => {
+      if (world.bedK > 0.99) tucked = true;
+    });
+    expect(tucked).toBe(true);
+    expect(w.bedX0).toBeGreaterThan(bed.x - bed.w / 2);
+    expect(w.bedX1).toBeLessThan(bed.x + bed.w / 2);
+    run(w, 400);
+    expect(w.bedK).toBe(0);
+  }, 60000);
+
+  it("a real session always has a surprise within the first five minutes, then about one every eight", () => {
+    const w = new World(Math.random, 1280, 720);
+    expect(w["firstEggT"]).toBeGreaterThanOrEqual(40);
+    expect(w["firstEggT"]).toBeLessThanOrEqual(290);
+    expect(w["eggMean"]).toBe(480);
+  });
 });

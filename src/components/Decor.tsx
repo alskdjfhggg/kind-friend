@@ -53,10 +53,180 @@ const FISH_TONES: string[][] = [
   ["#4aa8ff", "#5af0ff", "#6dff9a", "#c77dff", "#ffd23c"],
   ["#f6e27a", "#9fe6a0", "#f2a6c8", "#a8c8ff", "#f4f4f4"],
   ["#e8e8f2", "#ffd23c", "#ff9a3c", "#c9d6ff", "#ffffff"],
+  // 4 octopus
+  ["#e8584a", "#b66ae0", "#ff8a5a", "#5aa8d8", "#e89ac0"],
+  // 5 mermaid: tail colours (hair colours are in MERMAID_HAIR)
+  ["#38c8b8", "#a070e8", "#4aa8e8", "#ff7ab0", "#58d890"],
+  // 6 blowfish
+  ["#e8c860", "#8fb0c8", "#f09a50", "#8ac878", "#f0a8b8"],
+  // 7 seahorse
+  ["#ffd23c", "#ff9a3c", "#ff6a8a", "#b08af0", "#4ad8c0"],
+  // 8 jellyfish
+  ["#ff9ac8", "#7af0ff", "#b08af0", "#b8ff7a", "#f4f4ff"],
 ];
+const MERMAID_HAIR = "#ffd24a";
+const MERMAID_EYE = "#e8b020";
+const SKIN = "#ffdcc4";
 
-function drawFish(s: PixelSurface, x: number, y: number, dir: number, species: number, tone: number, size: number, t: number): void {
+/** The rare ones: octopus, mermaid, blowfish, seahorse, jellyfish. Drawn facing right around (x, y). */
+function drawRare(s: PixelSurface, x: number, y: number, dir: number, species: number, col: string, size: number, t: number, ph: number): void {
+  const dark = "#2a2236";
+  // the rare ones are drawn a bit bigger than the ordinary fish so they can be seen
+  size *= [1.35, 1.8, 1.15, 1.3, 1.35][species - 4];
+  const at = (fn: (c: Ctx) => void) => (c: Ctx) => {
+    c.save();
+    c.translate(x, y);
+    c.scale(dir * size, size);
+    fn(c);
+    c.restore();
+  };
+  // a wavy stroke (colour comes from the fill call, the stroke is just a mask)
+  const line = (w: number, pts: [number, number][]) =>
+    at((c) => {
+      c.lineWidth = w;
+      c.lineCap = "round";
+      c.lineJoin = "round";
+      c.strokeStyle = "#000";
+      c.beginPath();
+      pts.forEach(([px, py], i) => (i ? c.lineTo(px, py) : c.moveTo(px, py)));
+      c.stroke();
+    });
+  if (species === 4) {
+    // octopus: a big soft head, eyes at the front, eight curling arms trailing behind
+    const pulse = Math.sin(t * 2.2 + ph) * 1.2;
+    for (let i = 0; i < 6; i++) {
+      const sx = -9 + i * 3.6;
+      const pts: [number, number][] = [];
+      for (let j = 0; j <= 7; j++) {
+        const u = j / 7;
+        const curl = Math.max(0, u - 0.6) * 12;
+        pts.push([sx + (i - 2.5) * u * 4.5 - u * 5 + Math.sin(t * 3 + i * 1.1 + u * 4) * 2.6 * u - curl * (i % 2 ? 1 : -0.6), 2 + u * 16 + pulse + Math.cos(t * 3 + i + u * 4) * 1.2 * u - curl * 0.5]);
+      }
+      s.fill(line(3.2 - (i % 2) * 0.4, pts), i % 2 ? col : mix2(col, dark, 0.15));
+    }
+    s.fill(at((c) => ell(c, -1, -7 - pulse * 0.3, 11 + pulse * 0.4, 11.5 + pulse * 0.5, 0.2)), col);
+    s.fill(at((c) => ell(c, 0, 0, 11, 6.5)), col);
+    s.fill(at((c) => ell(c, -5, -12, 3, 2, -0.3)), mix2(col, "#ffffff", 0.4));
+    s.fill(at((c) => ell(c, 6, -2, 3.4, 3.8)), "#ffffff");
+    s.fill(at((c) => ell(c, 7, -1.5, 1.6, 2.4)), dark);
+    s.fill(at((c) => ell(c, -8, -2, 1.7, 1.7)), mix2(col, "#ffffff", 0.35));
+    s.fill(at((c) => ell(c, -4, -6, 1.7, 1.7)), mix2(col, "#ffffff", 0.35));
+    s.fill(at((c) => ell(c, 0, 1, 1.5, 1.5)), mix2(col, "#ffffff", 0.35));
+  } else if (species === 5) {
+    // mermaid: long flowing hair, shell top, a tail that swishes
+    const wave = (px: number) => Math.sin(t * 4.5 + ph - px * 0.22) * (1 + -px * 0.12);
+    const tail: [number, number][] = [];
+    const tailLow: [number, number][] = [];
+    for (let px = -2; px >= -20; px -= 3) {
+      const hw = 6.4 - ((-px - 2) / 18) * 4;
+      tail.push([px, wave(px) - hw + 1]);
+      tailLow.unshift([px, wave(px) + hw + 1]);
+    }
+    const ex = wave(-20) + 1;
+    s.fill(at((c) => poly(c, [...tail, [-26, ex - 12], [-22, ex], [-26, ex + 12], ...tailLow])), col);
+    s.fill(at((c) => poly(c, [[-22, ex], [-26, ex - 12], [-25, ex - 6]])), mix2(col, "#ffffff", 0.4));
+    s.fill(at((c) => poly(c, [[-4, wave(-4) - 1], [-14, wave(-14) - 2], [-14, wave(-14) + 1.5], [-4, wave(-4) + 3]])), mix2(col, "#ffffff", 0.35));
+    // hair streaming back
+    const hair: [number, number][] = [[16, -9], [11, -12]];
+    for (let px = 8; px >= -10; px -= 3) hair.push([px, -9 + Math.sin(t * 3 + ph - px * 0.3) * 2 - (8 - px) * 0.12]);
+    const hairLow: [number, number][] = [];
+    for (let px = -10; px <= 14; px += 4) hairLow.push([px, -3 + Math.sin(t * 3 + ph - px * 0.3) * 2 - (8 - px) * 0.05]);
+    s.fill(at((c) => poly(c, [...hair, ...hairLow])), MERMAID_HAIR);
+    // body and arm, then the head
+    s.fill(at((c) => ell(c, 5, 0, 8, 4.4, 0.05)), SKIN);
+    s.fill(at((c) => poly(c, [[7, 2], [13, 7 + Math.sin(t * 4 + ph) * 1.2], [14, 5], [9, 0]])), SKIN);
+    s.fill(at((c) => ell(c, 14, -5, 5, 5)), SKIN);
+    s.fill(at((c) => ell(c, 11, -8, 5, 3.6, 0.2)), MERMAID_HAIR);
+    s.fill(at((c) => ell(c, 5, -0.5, 3.4, 2.8)), "#ffb0d0");
+    // gold eyes
+    s.fill(at((c) => ell(c, 16.8, -5.4, 2.2, 2.2)), MERMAID_EYE);
+    s.fill(at((c) => ell(c, 17.4, -5.4, 0.9, 0.9)), dark);
+    s.fill(at((c) => c.fillRect(17, -2.5, 2, 1)), "#e8708a");
+  } else if (species === 6) {
+    // blowfish: now and then it puffs up into a spiky ball
+    const k = Math.max(0, Math.min(1, Math.sin(t * 0.55 + ph) * 3 - 1.4));
+    const r = 9 + k * 6;
+    s.fill(at((c) => poly(c, [[-r + 2, 0], [-r - 6, -4 + Math.sin(t * 8 + ph) * 3], [-r - 6, 4 + Math.sin(t * 8 + ph) * 3]])), col);
+    if (k > 0.25) {
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        s.fill(
+          at((c) => poly(c, [[Math.cos(a - 0.12) * r, Math.sin(a - 0.12) * r], [Math.cos(a) * (r + 5 * k), Math.sin(a) * (r + 5 * k)], [Math.cos(a + 0.12) * r, Math.sin(a + 0.12) * r]])),
+          "#8a7a40",
+        );
+      }
+    }
+    s.fill(at((c) => ell(c, 0, 0, r, r * (0.94 + k * 0.06))), col);
+    s.fill(at((c) => ell(c, 0, r * 0.45, r * 0.75, r * 0.45)), "#fffbe0");
+    s.fill(at((c) => ell(c, -1, -r * 0.6, 2, 1.4)), mix2(col, "#ffffff", 0.35));
+    s.fill(at((c) => ell(c, -r * 0.35, -r * 0.15, 1.4, 1.4)), mix2(col, dark, 0.35));
+    s.fill(at((c) => ell(c, r * 0.1, -r * 0.55, 1.4, 1.4)), mix2(col, dark, 0.35));
+    s.fill(at((c) => ell(c, r * 0.45, -r * 0.3, 3.4, 3.4)), "#ffffff");
+    s.fill(at((c) => ell(c, r * 0.52, -r * 0.3, 1.7, 1.7)), dark);
+    s.fill(at((c) => ell(c, r * 0.95, r * 0.12, 2.4, 1.8)), "#ff9a8a");
+    s.fill(at((c) => ell(c, -1, r * 0.1, 3.5, 1.8, 0.5 + Math.sin(t * 7 + ph) * 0.3)), mix2(col, "#ffffff", 0.2));
+  } else if (species === 7) {
+    // seahorse: upright, curled tail, a fluttering fin
+    const sw = Math.sin(t * 2 + ph) * 1.2;
+    s.fill(line(4, [[-1, 6], [-4 + sw, 11], [-1 + sw, 15], [2, 13], [1, 10]]), col);
+    s.fill(line(5.5, [[2, -9], [0, -2], [1, 4]]), col);
+    s.fill(at((c) => ell(c, 2, -5, 5.2, 7)), col);
+    s.fill(at((c) => ell(c, 3.2, -4, 3.2, 5)), mix2(col, "#ffffff", 0.5));
+    s.fill(at((c) => ell(c, 3, -13, 5, 4.4, 0.2)), col);
+    s.fill(at((c) => poly(c, [[6, -14], [14, -12.5], [14, -10.5], [6, -10]])), col);
+    s.fill(at((c) => poly(c, [[-2, -17], [1, -22], [3, -17]])), col);
+    s.fill(at((c) => poly(c, [[-4, -9], [-8, -12], [-9, -7], [-6 - sw, -5]])), mix2(col, "#ffffff", 0.35));
+    s.fill(at((c) => poly(c, [[-3 + sw * 0.4, -4], [-9, -5 + sw], [-9, 1 + sw], [-3, 2]])), mix2(col, "#ffffff", 0.45));
+    s.fill(at((c) => c.fillRect(4, -15, 2, 2)), dark);
+  } else {
+    // jellyfish: a glowing bell that pulses, tentacles trailing
+    const k = Math.sin(t * 2.6 + ph);
+    const rx = 12 - k * 1.8;
+    const ry = 9 + k * 1.6;
+    for (let i = 0; i < 5; i++) {
+      const bx = -8 + i * 4;
+      const pts: [number, number][] = [];
+      for (let j = 0; j <= 5; j++) pts.push([bx + Math.sin(t * 3 + i * 1.2 - j * 0.9) * 2.2 * (j / 5), -2 + j * 4.4 + k * j * 0.4]);
+      s.fill(line(2.2, pts), mix2(col, "#ffffff", 0.25));
+    }
+    for (let i = 0; i < 2; i++) {
+      const bx = -3 + i * 6;
+      const pts: [number, number][] = [];
+      for (let j = 0; j <= 4; j++) pts.push([bx + Math.sin(t * 2.4 + i * 2 - j) * 2 * (j / 4), -2 + j * 3.2]);
+      s.fill(line(4, pts), mix2(col, "#ffffff", 0.55));
+    }
+    s.fill(
+      at((c) => {
+        c.beginPath();
+        c.ellipse(0, -4, rx, ry, 0, Math.PI, 0);
+        c.lineTo(rx, -3);
+        for (let i = 0; i <= 5; i++) c.lineTo(rx - (i + 0.5) * ((2 * rx) / 6) , -3 + (i % 2 ? 0 : 2));
+        c.lineTo(-rx, -3);
+        c.closePath();
+        c.fill();
+      }),
+      col,
+    );
+    s.fill(at((c) => ell(c, -3.5, -9 - k * 0.6, 4.5, 2.2, -0.4)), mix2(col, "#ffffff", 0.6));
+    s.fill(at((c) => ell(c, 3, -5, 2, 1.5)), mix2(col, "#ffffff", 0.4));
+    s.fill(at((c) => c.fillRect(-4, -6, 2, 2)), dark);
+    s.fill(at((c) => c.fillRect(3, -6, 2, 2)), dark);
+  }
+}
+
+/** Blend two #rrggbb colours (k = how much of b). */
+function mix2(a: string, b: string, k: number): string {
+  const p = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
+  const m = (i: number) => Math.round(p(a, i) * (1 - k) + p(b, i) * k);
+  return `#${[0, 1, 2].map((i) => m(i).toString(16).padStart(2, "0")).join("")}`;
+}
+
+function drawFish(s: PixelSurface, x: number, y: number, dir: number, species: number, tone: number, size: number, t: number, ph = 0): void {
   const col = FISH_TONES[species][tone % 5];
+  if (species >= 4) {
+    drawRare(s, x, y, dir, species, col, size, t, ph);
+    return;
+  }
   const wag = Math.sin(t * 9 + x * 0.1) * 3;
   const at = (fn: (c: Ctx) => void) => (c: Ctx) => {
     c.save();
@@ -169,7 +339,7 @@ function drawTank(s: PixelSurface, w: number, h: number, v: number, t: number): 
     const fx = ((f.cx - 0.5) + f.amp * Math.sin(ph)) * (x1 - x0 - 30);
     const dir = Math.cos(ph) >= 0 ? 1 : -1;
     const fy = yTop + 20 + (yBot - 28 - yTop - 20) * f.lane + Math.sin(t * f.bob + f.phase) * 3;
-    drawFish(s, fx, fy, dir, f.species, f.tone, f.size, t);
+    drawFish(s, fx, fy, dir, f.species, f.tone, f.size, t, f.phase);
   }
   // bubbles from the weed
   for (let i = 0; i < 3; i++) {
@@ -257,19 +427,188 @@ const LEAF_PALS: [string, string, string][] = [
 ];
 const FRUITS = ["#e63946", "#ff9a1f", "#ffe14a", "#ff8fa3", "#7a4fc0", "#b0122e"];
 const BLOSSOMS = ["#ffffff", "#ffd23c", "#ff7aa8", "#9ad0ff", "#c9a4ff", "#ff9a3c"];
-const BAUBLES = ["#ff4d5e", "#ffd23c", "#5aa6ff", "#ff9cc4", "#c77dff", "#ffffff"];
+
+/** A proper Christmas tree: scalloped boughs with snow, swags of gold tinsel, twinkling lights, baubles, candy canes, a star and presents. */
+function drawXmas(s: PixelSurface, w: number, h: number, v: number, t: number): void {
+  const r = tinyRng(v + 5);
+  const blink = Math.floor(t * 2.5);
+  const potH = 30;
+  const MAIN = "#1f7a45";
+  const LIGHT = "#39a85f";
+  const DARK = "#0f4a2a";
+  const LIGHTS = ["#ff4d5e", "#ffd23c", "#5aa6ff", "#5be07a", "#ff9cc4"];
+  const BALLS = ["#e63946", "#ffd23c", "#3d7bff", "#c77dff", "#ff8fb8", "#f4f4f8", "#ff9a1f"];
+  // the tree stands in a red pot
+  s.sprite([part("#6a432c", (c) => c.fillRect(-7, -potH - 10, 14, 14))], "#3e2a22");
+  s.sprite([part("#c62f3a", (c) => poly(c, [[-30, -potH], [30, -potH], [24, 0], [-24, 0]])), part("#ffd23c", (c) => c.fillRect(-31, -potH, 62, 7))], "#6a1a22");
+  const tiers = h > 390 ? 5 : 4;
+  const base = potH + 2;
+  const hc = h - base - 26;
+  const step = hc / (tiers + 0.45);
+  const T: { yb: number; yt: number; hw: number }[] = [];
+  for (let i = 0; i < tiers; i++) {
+    const yb = -base - i * step * 0.8;
+    T.push({ yb, yt: yb - step * 1.5, hw: (w / 2) * (1 - (i / tiers) * 0.74) });
+  }
+  const edgeAt = (tp: { yb: number; yt: number; hw: number }, y: number) => tp.hw * Math.max(0, Math.min(1, (y - tp.yt) / (tp.yb - tp.yt)));
+  // boughs, with scalloped lower edges
+  s.sprite(
+    T.map((tp) =>
+      part(MAIN, (c) => {
+        const n = Math.max(4, Math.round(tp.hw / 10));
+        const pts: [number, number][] = [[0, tp.yt], [tp.hw, tp.yb - 4]];
+        for (let k = 1; k < n; k++) pts.push([tp.hw - (tp.hw * 2 * k) / n, tp.yb + (k % 2 ? 7 : -1)]);
+        pts.push([-tp.hw, tp.yb - 4]);
+        poly(c, pts);
+      }),
+    ),
+    DARK,
+  );
+  s.fill((c) => T.forEach((tp) => poly(c, [[0, tp.yt + 5], [-tp.hw * 0.6, tp.yb - 6], [-tp.hw * 0.16, tp.yb - 6]])), LIGHT);
+  s.fill((c) => T.forEach((tp) => poly(c, [[tp.hw * 0.14, tp.yb - 8], [tp.hw * 0.82, tp.yb - 6], [tp.hw * 0.3, tp.yb - 2]])), DARK);
+  // snow on the tips of the boughs
+  s.fill((c) => {
+    T.forEach((tp) => {
+      const n = Math.max(4, Math.round(tp.hw / 10));
+      for (let k = 1; k < n; k += 2) ell(c, tp.hw - (tp.hw * 2 * k) / n, tp.yb + 5, 6, 3);
+      ell(c, -tp.hw * 0.3, tp.yt + (tp.yb - tp.yt) * 0.35, 5, 2.4);
+    });
+  }, "#f4f8ff");
+  // swags of gold tinsel, with a little bead on each
+  T.forEach((tp, ti) => {
+    const y0 = tp.yb - (tp.yb - tp.yt) * 0.22;
+    const y1 = tp.yb - 8 + 14;
+    const hwA = edgeAt(tp, y0) * 0.92;
+    const hwB = edgeAt(tp, tp.yb - 12) * 0.9;
+    s.fill((c) => {
+      c.lineWidth = 3.2;
+      c.lineCap = "round";
+      c.strokeStyle = "#000";
+      c.beginPath();
+      c.moveTo(-hwA, y0 - 6);
+      c.quadraticCurveTo(0, y1 - 14, hwB, y0 - 2);
+      c.stroke();
+    }, "#ffd23c");
+    // lights along the swag
+    const n = Math.max(4, Math.round(tp.hw / 14));
+    for (let k = 0; k < n; k++) {
+      const f = (k + 0.5) / n;
+      const x = -hwA + (hwB + hwA) * f;
+      const y = (1 - f) * (1 - f) * (y0 - 6) + 2 * (1 - f) * f * (y1 - 14) + f * f * (y0 - 2);
+      const col = LIGHTS[(k + ti) % LIGHTS.length];
+      const on = (k + ti + blink) % 3 === 0;
+      if (on) {
+        s.fill((c) => ell(c, x, y + 4, 8, 8), mix(col, "#ffffff", 0.3));
+        s.fill((c) => ell(c, x, y + 4, 3.4, 3.4), "#ffffff");
+      } else {
+        s.sprite([part(mix(col, "#000000", 0.2), (c) => ell(c, x, y + 4, 4.6, 4.6))], mix(col, "#000000", 0.6));
+      }
+    }
+  });
+  // baubles
+  for (let i = 0; i < 11; i++) {
+    const tp = T[Math.floor(r() * T.length)];
+    const y = tp.yt + (tp.yb - tp.yt) * (0.4 + r() * 0.5);
+    const x = (r() * 2 - 1) * edgeAt(tp, y) * 0.72;
+    const rad = 5.6 + r() * 3;
+    const col = BALLS[Math.floor(r() * BALLS.length)];
+    s.sprite([part(col, (c) => ell(c, x, y + rad, rad, rad))], mix(col, "#000000", 0.55));
+    s.fill((c) => ell(c, x - rad * 0.35, y + rad * 0.65, rad * 0.28, rad * 0.28), "#ffffff");
+    s.fill((c) => c.fillRect(x - 2, y - 1, 4, 3), "#ffd23c");
+  }
+  // candy canes
+  for (const [cx, ti] of [[-0.46, 1], [0.5, 2]] as [number, number][]) {
+    const tp = T[Math.min(ti, T.length - 1)];
+    const x = tp.hw * cx;
+    const y = tp.yb - (tp.yb - tp.yt) * 0.4;
+    for (const [col, dash] of [["#ffffff", false], ["#e63946", true]] as [string, boolean][]) {
+      s.fill((c) => {
+        c.lineWidth = 4;
+        c.lineCap = "butt";
+        c.strokeStyle = "#000";
+        if (dash) c.setLineDash([3, 4]);
+        c.beginPath();
+        c.moveTo(x, y + 16);
+        c.lineTo(x, y);
+        c.arc(x + 5, y, 5, Math.PI, Math.PI * 2.1);
+        c.stroke();
+        c.setLineDash([]);
+      }, col);
+    }
+  }
+  // the star on top, with its sparkle
+  const top = T[T.length - 1].yt - 6;
+  s.sprite(
+    [
+      part("#ffd23c", (c) => {
+        const pts: [number, number][] = [];
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+          const rr = i % 2 ? 8 : 18;
+          pts.push([Math.cos(a) * rr, top - 4 + Math.sin(a) * rr]);
+        }
+        poly(c, pts);
+      }),
+    ],
+    "#c98a1c",
+  );
+  s.fill((c) => {
+    const pts: [number, number][] = [];
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      const rr = i % 2 ? 3.4 : 9;
+      pts.push([Math.cos(a) * rr, top - 4 + Math.sin(a) * rr]);
+    }
+    poly(c, pts);
+  }, "#fff3a0");
+  const pulse = 5 + Math.sin(t * 5) * 3;
+  s.fill((c) => {
+    c.lineWidth = 2.6;
+    c.lineCap = "round";
+    c.strokeStyle = "#000";
+    for (const a of [-Math.PI / 4, (-3 * Math.PI) / 4, Math.PI / 4, (3 * Math.PI) / 4, 0, Math.PI]) {
+      c.beginPath();
+      c.moveTo(Math.cos(a) * 21, top - 4 + Math.sin(a) * 21);
+      c.lineTo(Math.cos(a) * (21 + pulse), top - 4 + Math.sin(a) * (21 + pulse));
+      c.stroke();
+    }
+  }, "#fff3a0");
+  // presents underneath, with bows
+  const gifts: [number, number, number, number, string, string][] = [
+    [-92, 34, 28, 34, "#e63946", "#ffffff"],
+    [-60, 24, 20, 26, "#3d7bff", "#ffd23c"],
+    [36, 30, 24, 30, "#ffd23c", "#e63946"],
+    [64, 36, 32, 38, "#c77dff", "#ffffff"],
+  ];
+  for (const [gx, gw, gh0, , col, rib] of gifts) {
+    const gh = gh0 - 4;
+    s.sprite([part(col, (c) => c.fillRect(gx, -gh, gw, gh))], mix(col, "#000000", 0.55));
+    s.fill((c) => {
+      c.fillRect(gx + gw / 2 - 2, -gh, 4, gh);
+      c.fillRect(gx, -gh / 2 - 2, gw, 4);
+    }, rib);
+    s.sprite([part(rib, (c) => {
+      ell(c, gx + gw / 2 - 5, -gh - 3, 5, 3.2, -0.5);
+      ell(c, gx + gw / 2 + 5, -gh - 3, 5, 3.2, 0.5);
+    })], mix(rib, "#000000", 0.55));
+  }
+}
 
 function drawTree(s: PixelSurface, w: number, h: number, v: number, t: number): void {
   const sp = treeSpec(v);
+  if (sp.shape === "xmas") {
+    drawXmas(s, w, h, v, t);
+    return;
+  }
   const [main, light, dark] = LEAF_PALS[sp.pal];
   const r = tinyRng(v + 99);
-  const conifer = sp.shape === "pine" || sp.shape === "xmas";
+  const conifer = sp.shape === "pine";
   const tw = 10 + w * 0.03;
   if (conifer) {
     // a short trunk under stacked boughs
     const trunkH = h * 0.13;
     s.sprite([part("#8a5a3a", (c) => c.fillRect(-tw, -trunkH - 4, tw * 2, trunkH + 4))], "#3e2a22");
-    const tiers = sp.shape === "xmas" ? 4 + (h > 380 ? 1 : 0) : 3 + Math.floor(r() * 3);
+    const tiers = 3 + Math.floor(r() * 3);
     const hc = h - trunkH;
     const step = hc / (tiers + 0.35);
     const tiersPts: { yb: number; yt: number; hw: number }[] = [];
@@ -294,58 +633,6 @@ function drawTree(s: PixelSurface, w: number, h: number, v: number, t: number): 
     );
     s.fill((c) => tiersPts.forEach((tp) => poly(c, [[0, tp.yt + 4], [-tp.hw * 0.58, tp.yb - 5], [-tp.hw * 0.2, tp.yb - 5]])), light);
     s.fill((c) => tiersPts.forEach((tp) => poly(c, [[tp.hw * 0.25, tp.yb - 8], [tp.hw * 0.7, tp.yb - 3], [tp.hw * 0.2, tp.yb - 3]])), dark);
-    if (sp.shape === "xmas") {
-      const top = tiersPts[tiersPts.length - 1];
-      // a star on top
-      s.sprite(
-        [
-          part("#ffd23c", (c) => {
-            const pts: [number, number][] = [];
-            for (let i = 0; i < 10; i++) {
-              const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-              const rr = i % 2 ? 6 : 14;
-              pts.push([Math.cos(a) * rr, top.yt - 6 + Math.sin(a) * rr]);
-            }
-            poly(c, pts);
-          }),
-        ],
-        "#b8860b",
-      );
-      // fairy lights along each tier, twinkling in turn
-      const blink = Math.floor(t * 2.5);
-      tiersPts.forEach((tp, ti) => {
-        for (let k = 0; k < 5; k++) {
-          const f = (k + 0.5) / 5;
-          const x = -tp.hw * 0.85 + tp.hw * 1.7 * f;
-          const y = tp.yb - 6 - Math.sin(f * Math.PI) * 6 - (1 - Math.abs(f * 2 - 1)) * (tp.yb - tp.yt) * 0.35;
-          const on = (k + ti + blink) % 3 === 0;
-          s.fill((c) => ell(c, x, y, on ? 4.4 : 3.2, on ? 4.4 : 3.2), on ? "#fff3a0" : BAUBLES[(k + ti * 2) % 5]);
-        }
-      });
-      // baubles
-      for (let i = 0; i < 9; i++) {
-        const tp = tiersPts[Math.floor(r() * tiersPts.length)];
-        const f = r();
-        const y = tp.yt + (tp.yb - tp.yt) * (0.35 + f * 0.55);
-        const hwAt = tp.hw * ((y - tp.yt) / (tp.yb - tp.yt));
-        const x = (r() * 2 - 1) * hwAt * 0.75;
-        const col = BAUBLES[Math.floor(r() * 6)];
-        s.sprite([part(col, (c) => ell(c, x, y, 6.4, 6.4))], mix(col, "#000000", 0.5));
-      }
-      // presents underneath
-      const gifts: [number, number, number, number, string][] = [
-        [-tw - 50, -30, 36, 30, "#ff4d5e"],
-        [tw + 12, -24, 32, 24, "#5aa6ff"],
-        [-tw - 14, -18, 24, 18, "#ffd23c"],
-      ];
-      for (const [gx, gy, gw, gh, col] of gifts) {
-        s.sprite([part(col, (c) => c.fillRect(gx, gy, gw, gh))], mix(col, "#000000", 0.55));
-        s.fill((c) => {
-          c.fillRect(gx + gw / 2 - 2, gy, 4, gh);
-          c.fillRect(gx, gy + gh / 2 - 2, gw, 4);
-        }, "#ffffff");
-      }
-    }
     return;
   }
   // trunk with flared roots and a branch

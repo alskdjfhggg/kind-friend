@@ -25,6 +25,8 @@ export interface Decor {
   carried: boolean;
   /** which way the cat carrying it is facing (-1 / 1): a flower is held across the mouth */
   dir?: number;
+  /** the head tilt (degrees) of the cat carrying it */
+  tilt?: number;
 }
 
 /** A tiny deterministic generator so a tank's fish are always the same fish. */
@@ -77,6 +79,15 @@ export function treeSpec(v: number): TreeSpec {
   const h = Math.round(shape === "xmas" ? 300 + r() * 160 : shape === "pine" ? 290 + r() * 190 : shape === "wide" ? 230 + r() * 140 : 240 + r() * 220);
   const ratio = shape === "tall" ? 0.5 + r() * 0.15 : shape === "wide" ? 0.95 + r() * 0.35 : shape === "pine" ? 0.5 + r() * 0.15 : shape === "xmas" ? 0.6 + r() * 0.12 : 0.68 + r() * 0.25;
   return { shape, pal, deco, kind, w: Math.round(h * ratio), h };
+}
+
+/** A variant number that is a Christmas tree. */
+export function xmasVariant(rnd: () => number): number {
+  for (let i = 0; i < 2000; i++) {
+    const v = Math.floor(rnd() * 100000);
+    if (treeSpec(v).shape === "xmas") return v;
+  }
+  return 0;
 }
 
 /* ----------------------------------------------------------------- tower */
@@ -164,7 +175,8 @@ export function decorShapes(d: Pick<Decor, "kind" | "w" | "h">): { x: number; y:
 }
 
 export interface TankFish {
-  species: 0 | 1 | 2 | 3;
+  /** 0-3 ordinary fish; 4 octopus, 5 mermaid, 6 blowfish, 7 seahorse, 8 jellyfish (rare) */
+  species: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   /** palette index */
   tone: number;
   size: number;
@@ -208,5 +220,31 @@ export function tankSetup(v: number): TankSetup {
       bob: 0.5 + r() * 1.5,
     });
   }
-  return { fish, floor: Math.floor(r() * 3), plants: 1 + Math.floor(r() * 3), water: Math.floor(r() * 3), prop: Math.floor(r() * 3) };
+  const out = { floor: Math.floor(r() * 3), plants: 1 + Math.floor(r() * 3), water: Math.floor(r() * 3), prop: Math.floor(r() * 3) };
+  // now and then something rare is living in there too (its own generator, so the rest of the tank is unchanged)
+  const q = tinyRng(v * 104729 + 7);
+  if (q() < RARE_TANK_CHANCE) {
+    const count = q() < 0.12 ? 2 : 1;
+    for (let i = 0; i < count; i++) {
+      fish.push({
+        species: RARE_SPECIES[pickIndex(q, RARE_WEIGHTS)],
+        tone: Math.floor(q() * 5),
+        size: 0.95 + q() * 0.25,
+        // a narrower swim than the small fish: these are big and must stay behind the glass
+        cx: 0.42 + q() * 0.16,
+        amp: 0.1 + q() * 0.16,
+        speed: 0.25 + q() * 0.3,
+        phase: q() * 6.28,
+        lane: 0.25 + q() * 0.5,
+        bob: 0.5 + q() * 1,
+      });
+    }
+  }
+  return { fish, ...out };
 }
+
+/** A fish tank has something rare in it this often. */
+export const RARE_TANK_CHANCE = 0.26;
+/** 4 octopus, 5 mermaid, 6 blowfish, 7 seahorse, 8 jellyfish */
+export const RARE_SPECIES = [4, 5, 6, 7, 8] as const;
+const RARE_WEIGHTS = [3, 1.2, 3, 2.6, 2.6];

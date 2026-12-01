@@ -258,9 +258,31 @@ export type EggKind =
   | "aquarium"
   | "garden"
   | "lizard"
-  | "gift";
+  | "gift"
+  | "thunder"
+  | "heartrain"
+  | "choir"
+  | "bubbles"
+  | "butterflies"
+  | "fireflies"
+  | "snowfall";
+
+/** Background surprises: they run for a while on their own, the cat carries on as usual. */
+export type AmbientKind = "thunder" | "heartrain" | "choir" | "bubbles" | "butterflies";
+
+export interface Ambient {
+  k: AmbientKind;
+  /** seconds so far (in the world's own time, so slow motion stretches it) */
+  t: number;
+  dur: number;
+  /** seconds until the next thing is spawned */
+  next: number;
+  /** moments (in `t`) for lightning strikes or ground shakes */
+  marks: number[];
+}
 
 /** A timed screen effect that runs alongside the cat (fireworks, shooting stars, the disco lights). */
+
 export interface Fx {
   k: "fireworks" | "meteor" | "disco";
   t: number;
@@ -474,6 +496,13 @@ export class World {
   /** the user changed the permanent decor (to save it) */
   onDecorChange: (() => void) | null = null;
   private decorVisitId = -1;
+  /** the bed the cat is curled up in (what sticks out past its walls is hidden), and how far that has taken hold (0..1) */
+  private inBed = -1;
+  bedK = 0;
+  bedX0 = 0;
+  bedX1 = 0;
+  /** seconds until the first surprise of the session (it always comes within the first five minutes) */
+  private firstEggT = 1e12;
   private decorT = 0;
   /** the flower the cat is carrying to the bunny */
   private gift: Decor | null = null;
@@ -531,11 +560,15 @@ export class World {
   private skyPending = false;
   /** screen shake in px (a huge cat landing, a huge meow); it fades away by itself */
   shake = 0;
+  /** the background surprise running right now (thunder, heartrain, ...) */
+  ambient: Ambient | null = null;
+  /** white flash from lightning, 0..1, fades by itself */
+  flash = 0;
   /** the extra cats of a swarm */
   clones: Clone[] = [];
   /** surprises come at random: on average one every this many seconds (a chance each second, so gaps vary) */
   /** average seconds between random surprises (~10 minutes) */
-  private eggMean = 600;
+  private eggMean = 480;
   /** a surprise that was asked for (nine pokes) but has to wait for a good moment: seconds left to wait */
   private eggPending = 0;
   /** how long a size change still has to last, and the bunny's next fidget */
@@ -548,6 +581,7 @@ export class World {
     this.h = h;
     // the first lizard shows up within three minutes of starting (seeded test worlds never get one unasked)
     this.lizardT = rng === Math.random ? 45 + Math.random() * 125 : 1e12;
+    this.firstEggT = rng === Math.random ? 40 + Math.random() * 250 : 1e12;
     const x = w * 0.35;
     this.cat = {
       x,
@@ -2359,7 +2393,8 @@ export class World {
       c.act.k !== "glitch" &&
       c.act.k !== "void" &&
       c.act.k !== "hangpeek" &&
-      !this.voidMode
+      !this.voidMode &&
+      !this.ambient
     );
   }
 
@@ -2389,6 +2424,13 @@ export class World {
         ["garden", 1.5],
         ["lizard", 0.8],
         ["gift", this.plushAvailable() ? 1.4 : 0],
+        ["thunder", 1.2],
+        ["heartrain", 1.2],
+        ["choir", 1.1],
+        ["bubbles", 1.2],
+        ["butterflies", 1.2],
+        ["fireflies", 1.2],
+        ["snowfall", 1.2],
       ]);
     switch (k) {
       case "swarm":
@@ -2442,8 +2484,104 @@ export class World {
       case "glitch":
         this.setAct("glitch", { dur: 1.1 });
         break;
+      case "thunder":
+      case "heartrain":
+      case "choir":
+      case "bubbles":
+      case "butterflies":
+        this.startAmbient(k);
+        break;
+      case "fireflies":
+        this.weather = { kind: "firefly", until: this.time + 22 };
+        this.setAct("skywatch", { dur: 12, n: 0 });
+        break;
+      case "snowfall":
+        this.weather = { kind: "snow", until: this.time + 26 };
+        this.setAct("skywatch", { dur: 12, n: 0 });
+        break;
     }
     return true;
+  }
+
+  /** Start a background surprise: the cat reacts, and the effect runs for its own length of time. */
+  private startAmbient(k: AmbientKind): void {
+    const dur: Record<AmbientKind, number> = { thunder: 9, heartrain: 8, choir: 9, bubbles: 10, butterflies: 12 };
+    const marks: number[] = [];
+    // lightning strikes at random moments
+    if (k === "thunder") marks.push(0.8 + this.rng() * 1.2, 3.1 + this.rng() * 1.5, 5 + this.rng() * 0.6, 7 + this.rng() * 1.2);
+    this.ambient = { k, t: 0, dur: dur[k], next: 0, marks };
+    switch (k) {
+      case "thunder":
+        this.setAct("alert", { dur: dur[k] });
+        break;
+      case "heartrain":
+        this.setAct("happy", { dur: dur[k] });
+        break;
+      case "choir":
+        this.setAct("meow", { dur: dur[k] });
+        break;
+      case "bubbles":
+        this.setAct("tilt", { dur: dur[k] });
+        break;
+      case "butterflies":
+        this.setAct("skywatch", { dur: dur[k], n: 0 });
+        break;
+    }
+  }
+
+  /** Runs the background surprise: spawns its bits and flashes the lightning. */
+  private updateAmbient(dt: number): void {
+    this.flash = this.flash > 0.01 ? this.flash * Math.exp(-dt * 4) : 0;
+    const a = this.ambient;
+    if (!a) return;
+    a.t += dt;
+    const c = this.cat;
+    while (a.marks.length && a.t >= a.marks[0]) {
+      a.marks.shift();
+      if (a.k === "thunder") {
+        this.flash = 1;
+        this.shake = Math.max(this.shake, 2.5);
+        if (!c.held && c.surface === "floor") this.setAct("startle", { dur: 1.2 });
+      }
+    }
+    if (a.t >= a.dur) {
+      this.ambient = null;
+      return;
+    }
+    a.next -= dt;
+    if (a.next > 0) return;
+    const every: Record<AmbientKind, number> = { thunder: 0.04, heartrain: 0.16, choir: 0.6, bubbles: 0.22, butterflies: 0.7 };
+    a.next = every[a.k] * (0.6 + this.rng() * 0.8);
+    switch (a.k) {
+      case "thunder": {
+        const vy = 520 + this.rng() * 160;
+        for (let i = 0; i < 2; i++) this.spawn("drop", { x: this.rng() * this.w, y: -10 }, { vx: -80, vy, life: (this.floorY + 20) / vy, size: 0.8 });
+        break;
+      }
+      case "heartrain": {
+        const vy = 80 + this.rng() * 40;
+        this.spawn("heart", { x: this.rng() * this.w, y: -20 }, { vx: (this.rng() - 0.5) * 30, vy, sw: 10, life: (this.floorY + 40) / vy, size: 0.9 + this.rng() * 0.4 });
+        break;
+      }
+      case "choir": {
+        const hd = c.pose.head;
+        this.spawn("note", this.catToWorld(hd[0] + 20, hd[1] - 70), { vx: (this.rng() - 0.5) * 30, vy: -36, life: 1.8, size: 0.9 });
+        if (this.plushAvailable()) this.spawn("note", { x: this.plush.x + 10, y: this.plush.y - 110 }, { vx: (this.rng() - 0.5) * 30, vy: -36, life: 1.8, size: 0.9 });
+        break;
+      }
+      case "bubbles": {
+        const x = clamp(c.x + (this.rng() - 0.5) * 700, 10, this.w - 10);
+        this.spawn("bubble", { x, y: this.floorY - 6 }, { vx: (this.rng() - 0.5) * 16, vy: -60 - this.rng() * 50, sw: 10, life: 3.4, size: 0.7 + this.rng() * 0.6 });
+        break;
+      }
+      case "butterflies": {
+        const fromLeft = this.rng() < 0.5;
+        this.spawn("butterfly", { x: fromLeft ? -10 : this.w + 10, y: this.floorY - 90 - this.rng() * 280 }, { vx: (fromLeft ? 1 : -1) * (40 + this.rng() * 40), vy: (this.rng() - 0.5) * 10, sw: 24, life: 16, size: 0.7 });
+        break;
+      }
+      default:
+        break;
+    }
   }
 
   /**
@@ -2859,6 +2997,11 @@ export class World {
   }
 
   /* -------------------------------------------------------------- decor */
+  /** Is there a Christmas tree up (everyone puts on a Santa hat)? */
+  hasXmas(): boolean {
+    return this.decor.some((d) => d.kind === "tree" && !d.carried && this.time >= d.born && treeSpec(d.v).shape === "xmas");
+  }
+
   /** Has the user put one of these in the background? */
   hasDecor(kind: DecorKind): boolean {
     return this.decor.some((d) => d.kind === kind && !d.temp);
@@ -3024,6 +3167,9 @@ export class World {
         this.setAct("sit", { dur: rand(5, 10), then: "tankswat" });
         break;
       case "bed":
+        this.inBed = d.id;
+        this.bedX0 = d.x - d.w / 2 + 12;
+        this.bedX1 = d.x + d.w / 2 - 12;
         this.setAct("yawn", { dur: 2.2, then: "bednap" });
         break;
       case "tree":
@@ -3144,14 +3290,32 @@ export class World {
       this.decor = this.decor.filter((d) => this.time < d.die + 0.7);
       for (const d of this.decor) if (!d.carried) d.y = this.floorY;
     }
+    // curled up in a bed: what sticks out past its walls is hidden, as if tucked in behind them
+    if (this.inBed >= 0) {
+      const bd = this.decor.find((x) => x.id === this.inBed);
+      const away = !bd || c.held || c.airborne || c.surface !== "floor" || c.perch > 0 || ["walk", "run", "jump", "perchjump"].includes(c.act.k) || Math.abs(c.x - bd.x) > bd.w * 0.5;
+      if (away) this.inBed = -1;
+      else {
+        this.bedX0 = bd.x - bd.w / 2 + 12;
+        this.bedX1 = bd.x + bd.w / 2 - 12;
+      }
+    }
+    this.bedK = clamp(this.bedK + (this.inBed >= 0 ? 3 : -4) * dt, 0, 1);
     const g = this.gift;
     if (g) {
       if (c.held || c.airborne || c.surface !== "floor" || this.time - this.giftSince > 45 || !this.decor.includes(g)) this.dropGift();
       else {
-        const m = this.catToWorld(c.pose.head[0] + 52, c.pose.head[1] + 24);
+        // held in the mouth, following the head as it bobs and tilts
+        const [hx, hy, hr] = c.pose.head;
+        const a = (hr * Math.PI) / 180;
+        // the drawn mouth sits low and central in the head ellipse (head-space (0, 27))
+        const mx = 8;
+        const my = 28;
+        const m = this.catToWorld(hx + mx * Math.cos(a) - my * Math.sin(a), hy + mx * Math.sin(a) + my * Math.cos(a));
         g.x = m.x;
         g.y = m.y;
         g.dir = c.facing;
+        g.tilt = hr;
       }
     }
     // up on a tower: it moves when the tower is dragged, and the cat comes down if it is taken away
@@ -3289,8 +3453,8 @@ export class World {
   private endLizard(): void {
     this.lizard = null;
     this.plush.walkTo = null;
-    // about every twenty minutes, never less than ten
-    this.lizardT = 600 + -Math.log(1 - this.rng()) * 600;
+    // about every three minutes on average, never less than one
+    this.lizardT = 60 + -Math.log(1 - this.rng()) * 120;
     const c = this.cat;
     if (!c.held && !c.airborne && c.surface === "floor" && c.perch <= 0 && ["sit", "lie", "loaf", "look", "alert", "tilt"].includes(c.act.k)) {
       this.puffAboveHead("quest", 1, { life: 1.2 });
@@ -3518,6 +3682,14 @@ export class World {
         this.eggPending -= dt;
         if (this.egg()) this.eggPending = 0;
       } else if (this.rng() < dt / this.eggMean) this.egg();
+      // the first surprise is guaranteed within the first five minutes
+      if (this.firstEggT < 1e11) {
+        this.firstEggT -= dt;
+        if (this.firstEggT <= 0) {
+          this.firstEggT = 1e12;
+          if (!this.egg()) this.eggPending = Math.max(this.eggPending, 60);
+        }
+      }
     }
 
     // size: a springy change towards the wanted one
@@ -5280,6 +5452,7 @@ export class World {
     this.updateTyping(dt);
     this.updateWeather(dt);
     this.updateEggs(dt);
+    this.updateAmbient(dt);
     if (!this.waiting && this.cursorSeen > -900 && this.time - this.lastMove > WAIT_AFTER && this.time - this.typeSessionEnd > 20 && this.canSettle()) this.startWait();
     this.updateGreet();
 

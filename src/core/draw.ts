@@ -30,7 +30,7 @@ const HAT_RED = "#d8262f";
 const HAT_WHITE = "#ffffff";
 
 /** A Santa hat in head space: the base sits on top of the head, the tip flops over to the back. */
-function santaHat(s: PixelSurface, mh: Mat, bunny: boolean, redrawEars: () => void): void {
+function santaHat(s: PixelSurface, mh: Mat, bunny: boolean): void {
   const poly = (pts: [number, number][]) => (c: CanvasRenderingContext2D) => {
     c.beginPath();
     pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
@@ -48,7 +48,6 @@ function santaHat(s: PixelSurface, mh: Mat, bunny: boolean, redrawEars: () => vo
     inM(mh, poly(bunny ? [[-18, -80], [-30, -88], [-24, -100], [-12, -90]] : [[-28, -40], [-40, -48], [-34, -62], [-20, -50]])),
     "#a81c26",
   );
-  redrawEars();
   s.fill(inM(mh, (c) => fillEllipse(c, band.x, band.y, band.rx, band.ry, band.rot)), HAT_WHITE);
   s.fill(inM(mh, (c) => fillEllipse(c, pom.x, pom.y, pom.r, pom.r)), HAT_WHITE);
 }
@@ -198,7 +197,7 @@ export function drawCat(s: PixelSurface, pose: CatPose, eyes: Eyes, tongue: numb
 
   s.fill(inM(mh, (c) => catHeadShape(c, pose)), FUR);
   catFace(s, mh, pose, eyes, tongue);
-  if (festive.santa) santaHat(s, mh, false, () => s.fill(inM(mh, (c) => catHeadShape(c, pose, true)), FUR));
+  if (festive.santa) santaHat(s, mh, false);
 
   if (opts.carry) {
     // held sideways by the middle, like a stick: head forward, feet trailing under the chin
@@ -290,7 +289,8 @@ export function drawPlush(s: PixelSurface, m0: Mat, pose: PlushPose, eyes: Plush
     }
   }
   for (const sd of [-1, 1]) {
-    const me = mh.translate(sd * 11, -66).rotate(pose.ears[sd === -1 ? 0 : 1] * sd);
+    // under a Santa hat the ears flop out sideways from beneath it
+    const me = mh.translate(sd * 11, -66).rotate(pose.ears[sd === -1 ? 0 : 1] * sd + (festive.santa ? sd * 62 : 0));
     parts.push(part(me, 0, -19, 7.6, 21, PINK));
   }
   parts.push(part(mh, 0, -56, 24 + (muscle ? 2 : 0), 20.5 + (muscle ? 1 : 0), PINK));
@@ -384,16 +384,7 @@ export function drawPlush(s: PixelSurface, m0: Mat, pose: PlushPose, eyes: Plush
   const [bx, by] = at(m, tilt * 0.12, -37.5);
   s.stamp(small ? ["K.K", "KKK"] : ["KK.KK", "KKKKK", "KK.KK"], bx, by, PLUSH_PAL);
 
-  if (festive.santa) {
-    santaHat(s, mh, true, () => {
-      const ears: Part[] = [];
-      for (const sd of [-1, 1]) {
-        const me = mh.translate(sd * 11, -66).rotate(pose.ears[sd === -1 ? 0 : 1] * sd);
-        ears.push(part(me, 0, -19, 7.6, 21, PINK));
-      }
-      s.sprite(ears, PINK_EDGE);
-    });
-  }
+  if (festive.santa) santaHat(s, mh, true);
 }
 
 /* ---------------------------------------------------------------- glyphs */
