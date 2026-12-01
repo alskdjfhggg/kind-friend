@@ -63,6 +63,7 @@ export type CatAnim =
   | "highfive"
   | "proud"
   | "lookdown"
+  | "hangdown"
   | "typewatch"
   | "typehelp"
   | "skywatch"
@@ -894,6 +895,18 @@ function catPose(anim: CatAnim, c: CatCtx): CatTarget {
       p.ears = ears(-6, 6);
       p.tail = [-54, -14, 98, -18, sin(t * 5) * 14];
       return { pose: p, eyes: "open", tongue: 0 };
+    }
+    case "hangdown": {
+      // clinging to the ceiling upside down on all four paws (drawn the other way up): chin lifted, so it peers down at the room
+      const p = clone(BASE.stand);
+      const k = sm(t / 0.5);
+      const slow = sin(t * 0.8);
+      p.head = [60 + 4 * k, -100 - 4 * k, (-32 + slow * 8) * k];
+      p.body[3] += sin(t * 1.8) * 1.2;
+      p.tail = [-60, -62, -26 + sin(t * 1.2) * 10, 7, sin(t * 1.5) * 14];
+      p.ears = ears(-4 + twitch(t, 3.1) * 8, 4 + twitch(t, 4.3, 1) * 8);
+      p.look = 1 + slow * 0.6;
+      return { pose: p, eyes: sin(t * 0.9) > 0.93 ? "blink" : "open", tongue: 0 };
     }
     case "lookdown": {
       // lying on the top of a window, peering over the edge at what is going on below, tail dangling

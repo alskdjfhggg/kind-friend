@@ -4,7 +4,7 @@ import { DecorArt, LizardArt } from "./Decor";
 import { decorShapes, MENU_DECOR, type DecorKind } from "../core/decor";
 import { PX } from "../core/pixel";
 import { catTarget, plushTarget, type CatAnim, type PlushAnim } from "../core/rig";
-import { isTauri, setupOverlay, startDesktopWatch, startHitTesting } from "../core/window";
+import { isTauri, setupOverlay, startDesktopWatch, startHitTesting, viewScale } from "../core/window";
 import { U, type Clone, type World } from "../core/world";
 
 interface StageProps {
@@ -25,6 +25,7 @@ const DRAG_PX = 6;
 const DOUBLE_CLICK_MS = 340;
 
 const MENU_HEIGHT = 88 + 5 * 34 + 14;
+const WEB_MENU_HEIGHT = 7 * 43 + 24;
 
 const QUIET_KEY = "deskpet.quiet";
 const DECOR_KEY = "deskpet.decor";
@@ -111,7 +112,7 @@ export function Stage({ world, onQuit }: StageProps) {
 
   // keep the world as big as the window
   useEffect(() => {
-    const fit = () => world.setBounds(window.innerWidth, window.innerHeight);
+    const fit = () => world.setBounds(window.innerWidth / viewScale(), window.innerHeight / viewScale());
     fit();
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
@@ -137,13 +138,13 @@ export function Stage({ world, onQuit }: StageProps) {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const d = world.decor.find((q) => q.id === id);
-    decorDrag.current = { id, dx: d ? d.x - e.clientX : 0 };
+    decorDrag.current = { id, dx: d ? d.x - (e.clientX / viewScale()) : 0 };
     void x;
     setMenu(null);
   };
   const decorMove = (e: RPointerEvent<HTMLDivElement>) => {
     const dr = decorDrag.current;
-    if (dr) world.moveDecor(dr.id, e.clientX + dr.dx);
+    if (dr) world.moveDecor(dr.id, (e.clientX / viewScale()) + dr.dx);
   };
   const decorUp = (e: RPointerEvent<HTMLDivElement>) => {
     const dr = decorDrag.current;
@@ -155,8 +156,8 @@ export function Stage({ world, onQuit }: StageProps) {
   // pointer tracking (browser / dev mode; in Tauri the cursor is polled globally)
   useEffect(() => {
     const move = (e: PointerEvent) => {
-      world.setCursor(e.clientX, e.clientY);
-      world.lastPointerX = e.clientX;
+      world.setCursor((e.clientX / viewScale()), (e.clientY / viewScale()));
+      world.lastPointerX = (e.clientX / viewScale());
     };
     window.addEventListener("pointermove", move);
     return () => window.removeEventListener("pointermove", move);
@@ -228,8 +229,8 @@ export function Stage({ world, onQuit }: StageProps) {
   const down = (target: "cat" | "plush") => (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    press.current = { target, id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false };
-    world.lastPointerX = e.clientX;
+    press.current = { target, id: e.pointerId, x: (e.clientX / viewScale()), y: (e.clientY / viewScale()), dragging: false };
+    world.lastPointerX = (e.clientX / viewScale());
     setMenu(null);
   };
 
@@ -237,13 +238,13 @@ export function Stage({ world, onQuit }: StageProps) {
     const p = press.current;
     if (!p) return;
     if (!p.dragging) {
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_PX) return;
+      if (Math.hypot((e.clientX / viewScale()) - p.x, (e.clientY / viewScale()) - p.y) < DRAG_PX) return;
       p.dragging = true;
-      if (p.target === "cat") world.grabCat(e.clientX, e.clientY);
-      else world.grabPlush(e.clientX, e.clientY);
+      if (p.target === "cat") world.grabCat((e.clientX / viewScale()), (e.clientY / viewScale()));
+      else world.grabPlush((e.clientX / viewScale()), (e.clientY / viewScale()));
     }
-    if (p.target === "cat") world.moveHeld(e.clientX, e.clientY);
-    else world.movePlush(e.clientX, e.clientY);
+    if (p.target === "cat") world.moveHeld((e.clientX / viewScale()), (e.clientY / viewScale()));
+    else world.movePlush((e.clientX / viewScale()), (e.clientY / viewScale()));
   };
 
   const up = (e: RPointerEvent<HTMLDivElement>) => {
@@ -251,7 +252,7 @@ export function Stage({ world, onQuit }: StageProps) {
     press.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     if (!p) return;
-    world.lastPointerX = e.clientX;
+    world.lastPointerX = (e.clientX / viewScale());
     if (p.dragging) {
       if (p.target === "cat") world.releaseCat();
       else world.releasePlush();
@@ -259,22 +260,22 @@ export function Stage({ world, onQuit }: StageProps) {
       // a second click right after the first one: bunny time
       const now = performance.now();
       const last = lastClick.current;
-      if (now - last.t < DOUBLE_CLICK_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
+      if (now - last.t < DOUBLE_CLICK_MS && Math.hypot((e.clientX / viewScale()) - last.x, (e.clientY / viewScale()) - last.y) < 24) {
         lastClick.current = { t: -1e9, x: 0, y: 0 };
         world.bunnyTime();
       } else {
-        lastClick.current = { t: now, x: e.clientX, y: e.clientY };
+        lastClick.current = { t: now, x: (e.clientX / viewScale()), y: (e.clientY / viewScale()) };
         world.petCat();
       }
     } else {
       // double-click the bunny: muscle flex
       const now = performance.now();
       const last = lastPlushClick.current;
-      if (now - last.t < DOUBLE_CLICK_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24) {
+      if (now - last.t < DOUBLE_CLICK_MS && Math.hypot((e.clientX / viewScale()) - last.x, (e.clientY / viewScale()) - last.y) < 24) {
         lastPlushClick.current = { t: -1e9, x: 0, y: 0 };
         world.flexBunny();
       } else {
-        lastPlushClick.current = { t: now, x: e.clientX, y: e.clientY };
+        lastPlushClick.current = { t: now, x: (e.clientX / viewScale()), y: (e.clientY / viewScale()) };
         world.pokePlush();
       }
     }
@@ -285,14 +286,14 @@ export function Stage({ world, onQuit }: StageProps) {
     // two right-clicks in a row force a surprise
     const now = performance.now();
     const last = lastRight.current;
-    if (now - last.t < 480 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) {
+    if (now - last.t < 480 && Math.hypot((e.clientX / viewScale()) - last.x, (e.clientY / viewScale()) - last.y) < 40) {
       lastRight.current = { t: -1e9, x: 0, y: 0 };
       setMenu(null);
       world.forceEgg();
       return;
     }
-    lastRight.current = { t: now, x: e.clientX, y: e.clientY };
-    setMenu({ x: e.clientX, y: e.clientY });
+    lastRight.current = { t: now, x: (e.clientX / viewScale()), y: (e.clientY / viewScale()) };
+    setMenu({ x: (e.clientX / viewScale()), y: (e.clientY / viewScale()) });
   };
 
   const cat = world.cat;
@@ -326,8 +327,13 @@ export function Stage({ world, onQuit }: StageProps) {
   const jy = glitch ? Math.round(Math.cos(now * 61) * 5 * glitch) : 0;
   const shake = world.shake;
 
+  const web = !isTauri();
+  const view = viewScale();
+  // the menu and its button keep their real size however far the scene is shrunk
+  const menuW = (web ? 180 : 190) / view;
+  const menuH = (web ? WEB_MENU_HEIGHT : MENU_HEIGHT) / view;
   const menuStyle = menu
-    ? { left: Math.min(menu.x, world.w - 190), top: Math.max(8, Math.min(menu.y, world.h - MENU_HEIGHT)) }
+    ? { left: Math.max(8 / view, Math.min(menu.x, world.w - menuW)), top: Math.max(8 / view, Math.min(menu.y, world.h - menuH)), ...(view === 1 ? {} : { transform: `scale(${1 / view})`, transformOrigin: "0 0" }) }
     : undefined;
 
   const act = (fn: () => void) => () => {
@@ -338,7 +344,19 @@ export function Stage({ world, onQuit }: StageProps) {
   return (
     <div
       className="stage"
-      style={shake > 0.3 ? { transform: `translate(${Math.round(Math.sin(now * 71) * shake)}px, ${Math.round(Math.cos(now * 53) * shake * 0.7)}px)` } : undefined}
+      style={
+        view === 1
+          ? shake > 0.3
+            ? { transform: `translate(${Math.round(Math.sin(now * 71) * shake)}px, ${Math.round(Math.cos(now * 53) * shake * 0.7)}px)` }
+            : undefined
+          : {
+              // a phone: the whole scene is drawn at desktop size and shrunk to fit
+              width: `${100 / view}%`,
+              height: `${100 / view}%`,
+              transformOrigin: "0 0",
+              transform: `scale(${view})${shake > 0.3 ? ` translate(${Math.round(Math.sin(now * 71) * shake)}px, ${Math.round(Math.cos(now * 53) * shake * 0.7)}px)` : ""}`,
+            }
+      }
     >
       {/* the background: tank, bed, trees... (the pets are in front of all of it) */}
       {world.decor.map((d) => {
@@ -353,7 +371,10 @@ export function Stage({ world, onQuit }: StageProps) {
           width: 0,
           height: 0,
           transformOrigin: "0 0",
-          transform: `translate(${snap(d.x)}px, ${snap(d.y)}px) scale(${k})`,
+          // a flower the cat is bringing lies across its mouth: stem in the mouth, bloom out in front
+          transform: d.carried
+            ? `translate(${snap(d.x)}px, ${snap(d.y)}px) scale(${(d.dir ?? 1) * k}, ${k}) translate(-20px, 0) rotate(90deg)`
+            : `translate(${snap(d.x)}px, ${snap(d.y)}px) scale(${k})`,
         };
         return (
           <div key={d.id}>
@@ -396,7 +417,7 @@ export function Stage({ world, onQuit }: StageProps) {
             height: 0,
             transformOrigin: "0 0",
             zIndex: 2,
-            transform: `translate(${snap(world.lizard.x)}px, ${snap(world.lizard.y)}px) rotate(${world.lizard.rot}deg) scale(${world.lizard.flip * 1.7}, 1.7)`,
+            transform: `translate(${snap(world.lizard.x)}px, ${snap(world.lizard.y)}px) rotate(${world.lizard.rot}deg) scale(${world.lizard.flip * 1.7 * world.lizard.scale}, ${1.7 * world.lizard.scale})`,
           }}
         >
           <LizardArt frame={Math.floor(world.lizard.t * 14)} moving={Math.round(world.lizard.moving * 4) / 4} />
@@ -523,6 +544,20 @@ export function Stage({ world, onQuit }: StageProps) {
         );
       })}
 
+      {web && !menu && (
+        <button
+          className="web-btn"
+          data-hit
+          aria-label="menu"
+          style={{ top: 10 / view, right: 10 / view, transform: `scale(${1 / view})`, transformOrigin: "100% 0" }}
+          onClick={() => setMenu({ x: world.w, y: 56 / view })}
+        >
+          ☰
+        </button>
+      )}
+
+      {web && menu && <div className="menu-backdrop" onPointerDown={() => setMenu(null)} />}
+
       {menu && (
         <div
           className="menu"
@@ -530,7 +565,8 @@ export function Stage({ world, onQuit }: StageProps) {
           style={menuStyle}
           onPointerEnter={() => window.clearTimeout(menuTimer.current)}
           onPointerLeave={() => {
-            menuTimer.current = window.setTimeout(() => setMenu(null), 1400);
+            // on a phone there is no pointer to leave: the menu stays until you tap elsewhere
+            if (!web) menuTimer.current = window.setTimeout(() => setMenu(null), 1400);
           }}
           onContextMenu={(e) => e.preventDefault()}
         >
@@ -545,7 +581,7 @@ export function Stage({ world, onQuit }: StageProps) {
             </button>
           ))}
           <hr />
-          <button onClick={act(onQuit)}>Quit</button>
+          {web ? <button onClick={act(() => world.forceEgg())}>Surprise!</button> : <button onClick={act(onQuit)}>Quit</button>}
         </div>
       )}
 

@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
-import { decorSize, tankSetup, tinyRng, type DecorKind } from "../core/decor";
+import { decorSize, tankSetup, tinyRng, towerSpec, treeSpec, type DecorKind } from "../core/decor";
 import { rigPerPx } from "../core/draw";
 import { PixelSurface, PX, type Part } from "../core/pixel";
 import { U } from "../core/world";
@@ -248,101 +248,336 @@ function drawBed(s: PixelSurface, w: number, h: number, v: number, front: boolea
 }
 
 /* ----------------------------------------------------------------- tree */
-const CROWNS: [string, string, string][] = [
-  ["#3f9b4f", "#58bf63", "#2b7a3e"],
-  ["#e0762e", "#f2a23c", "#b8501f"],
-  ["#ff9cc4", "#ffcce0", "#e0709c"],
+const LEAF_PALS: [string, string, string][] = [
+  ["#2f8f4e", "#4fb86a", "#1c5a34"], // dark green
+  ["#7fd45a", "#a9ec7c", "#4a9a3a"], // light green
+  ["#ff9cc4", "#ffcce0", "#e0709c"], // pink
+  ["#d9482b", "#f2753a", "#9c2a1c"], // red: it drops autumn leaves
+  ["#f0b73a", "#ffd96a", "#c98a1c"], // gold
 ];
+const FRUITS = ["#e63946", "#ff9a1f", "#ffe14a", "#ff8fa3", "#7a4fc0", "#b0122e"];
+const BLOSSOMS = ["#ffffff", "#ffd23c", "#ff7aa8", "#9ad0ff", "#c9a4ff", "#ff9a3c"];
+const BAUBLES = ["#ff4d5e", "#ffd23c", "#5aa6ff", "#ff9cc4", "#c77dff", "#ffffff"];
 
-function drawTree(s: PixelSurface, w: number, h: number, v: number): void {
-  const [main, light, dark] = CROWNS[Math.floor(v / 3) % 3];
+function drawTree(s: PixelSurface, w: number, h: number, v: number, t: number): void {
+  const sp = treeSpec(v);
+  const [main, light, dark] = LEAF_PALS[sp.pal];
   const r = tinyRng(v + 99);
+  const conifer = sp.shape === "pine" || sp.shape === "xmas";
+  const tw = 10 + w * 0.03;
+  if (conifer) {
+    // a short trunk under stacked boughs
+    const trunkH = h * 0.13;
+    s.sprite([part("#8a5a3a", (c) => c.fillRect(-tw, -trunkH - 4, tw * 2, trunkH + 4))], "#3e2a22");
+    const tiers = sp.shape === "xmas" ? 4 + (h > 380 ? 1 : 0) : 3 + Math.floor(r() * 3);
+    const hc = h - trunkH;
+    const step = hc / (tiers + 0.35);
+    const tiersPts: { yb: number; yt: number; hw: number }[] = [];
+    for (let i = 0; i < tiers; i++) {
+      const yb = -trunkH - i * step * 0.8;
+      const yt = yb - step * 1.45;
+      const hw = (w / 2) * (1 - (i / tiers) * 0.72);
+      tiersPts.push({ yb, yt, hw });
+    }
+    s.sprite(
+      tiersPts.map((tp) =>
+        part(main, (c) => {
+          const pts: [number, number][] = [[0, tp.yt]];
+          pts.push([tp.hw, tp.yb]);
+          const n = 5;
+          for (let k = 1; k < n; k++) pts.push([tp.hw - (tp.hw * 2 * k) / n, tp.yb + (k % 2 ? 7 : -1)]);
+          pts.push([-tp.hw, tp.yb]);
+          poly(c, pts);
+        }),
+      ),
+      dark,
+    );
+    s.fill((c) => tiersPts.forEach((tp) => poly(c, [[0, tp.yt + 4], [-tp.hw * 0.58, tp.yb - 5], [-tp.hw * 0.2, tp.yb - 5]])), light);
+    s.fill((c) => tiersPts.forEach((tp) => poly(c, [[tp.hw * 0.25, tp.yb - 8], [tp.hw * 0.7, tp.yb - 3], [tp.hw * 0.2, tp.yb - 3]])), dark);
+    if (sp.shape === "xmas") {
+      const top = tiersPts[tiersPts.length - 1];
+      // a star on top
+      s.sprite(
+        [
+          part("#ffd23c", (c) => {
+            const pts: [number, number][] = [];
+            for (let i = 0; i < 10; i++) {
+              const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+              const rr = i % 2 ? 6 : 14;
+              pts.push([Math.cos(a) * rr, top.yt - 6 + Math.sin(a) * rr]);
+            }
+            poly(c, pts);
+          }),
+        ],
+        "#b8860b",
+      );
+      // fairy lights along each tier, twinkling in turn
+      const blink = Math.floor(t * 2.5);
+      tiersPts.forEach((tp, ti) => {
+        for (let k = 0; k < 5; k++) {
+          const f = (k + 0.5) / 5;
+          const x = -tp.hw * 0.85 + tp.hw * 1.7 * f;
+          const y = tp.yb - 6 - Math.sin(f * Math.PI) * 6 - (1 - Math.abs(f * 2 - 1)) * (tp.yb - tp.yt) * 0.35;
+          const on = (k + ti + blink) % 3 === 0;
+          s.fill((c) => ell(c, x, y, on ? 4.4 : 3.2, on ? 4.4 : 3.2), on ? "#fff3a0" : BAUBLES[(k + ti * 2) % 5]);
+        }
+      });
+      // baubles
+      for (let i = 0; i < 9; i++) {
+        const tp = tiersPts[Math.floor(r() * tiersPts.length)];
+        const f = r();
+        const y = tp.yt + (tp.yb - tp.yt) * (0.35 + f * 0.55);
+        const hwAt = tp.hw * ((y - tp.yt) / (tp.yb - tp.yt));
+        const x = (r() * 2 - 1) * hwAt * 0.75;
+        const col = BAUBLES[Math.floor(r() * 6)];
+        s.sprite([part(col, (c) => ell(c, x, y, 6.4, 6.4))], mix(col, "#000000", 0.5));
+      }
+      // presents underneath
+      const gifts: [number, number, number, number, string][] = [
+        [-tw - 50, -30, 36, 30, "#ff4d5e"],
+        [tw + 12, -24, 32, 24, "#5aa6ff"],
+        [-tw - 14, -18, 24, 18, "#ffd23c"],
+      ];
+      for (const [gx, gy, gw, gh, col] of gifts) {
+        s.sprite([part(col, (c) => c.fillRect(gx, gy, gw, gh))], mix(col, "#000000", 0.55));
+        s.fill((c) => {
+          c.fillRect(gx + gw / 2 - 2, gy, 4, gh);
+          c.fillRect(gx, gy + gh / 2 - 2, gw, 4);
+        }, "#ffffff");
+      }
+    }
+    return;
+  }
   // trunk with flared roots and a branch
+  const base = sp.shape === "tall" ? 0.5 : sp.shape === "wide" ? 0.52 : sp.shape === "cloud" ? 0.56 : 0.64;
   s.sprite(
     [
-      part("#8a5a3a", (c) => poly(c, [[-26, 0], [-14, -40], [-12, -h * 0.64], [12, -h * 0.64], [14, -40], [26, 0]])),
-      part("#8a5a3a", (c) => poly(c, [[8, -h * 0.34], [44, -h * 0.5], [46, -h * 0.5 - 8], [8, -h * 0.34 - 18]])),
+      part("#8a5a3a", (c) => poly(c, [[-tw * 2, 0], [-tw, -40], [-tw * 0.9, -h * base], [tw * 0.9, -h * base], [tw, -40], [tw * 2, 0]])),
+      part("#8a5a3a", (c) => poly(c, [[8, -h * (base - 0.3)], [44, -h * (base - 0.14)], [46, -h * (base - 0.14) - 8], [8, -h * (base - 0.3) - 18]])),
     ],
     "#3e2a22",
   );
   s.fill((c) => {
     c.lineWidth = 3;
     c.strokeStyle = "#000";
-    for (const x of [-6, 4]) {
+    for (const x of [-tw * 0.5, tw * 0.4]) {
       c.beginPath();
       c.moveTo(x, -4);
-      c.lineTo(x * 0.6, -h * 0.6);
+      c.lineTo(x * 0.6, -h * base * 0.95);
       c.stroke();
     }
   }, "#6a432c");
   // the crown: a cluster of blobs, lit from above
   const blobs: [number, number, number, number][] = [];
-  const cx = 0;
-  const cy = -h * 0.7;
-  const n = 8;
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + r() * 0.5;
-    const d = 0.55 + r() * 0.3;
-    blobs.push([cx + Math.cos(a) * w * 0.3 * d, cy + Math.sin(a) * h * 0.2 * d, w * (0.17 + r() * 0.06), h * (0.12 + r() * 0.04)]);
-  }
-  blobs.push([cx, cy, w * 0.3, h * 0.2]);
+  const crown = (cx: number, cy: number, W: number, H: number, n: number) => {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + r() * 0.5;
+      const d = 0.55 + r() * 0.3;
+      blobs.push([cx + Math.cos(a) * W * 0.3 * d, cy + Math.sin(a) * H * 0.2 * d, W * (0.17 + r() * 0.06), H * (0.12 + r() * 0.04)]);
+    }
+    blobs.push([cx, cy, W * 0.3, H * 0.2]);
+  };
+  if (sp.shape === "cloud") {
+    s.fill((c) => {
+      c.lineWidth = 6;
+      c.lineCap = "round";
+      c.strokeStyle = "#000";
+      for (const [x, y] of [[-0.22 * w, -0.58 * h], [0.22 * w, -0.62 * h], [0, -0.8 * h]]) {
+        c.beginPath();
+        c.moveTo(0, -h * base);
+        c.lineTo(x * 0.6, y * 0.85);
+        c.stroke();
+      }
+    }, "#8a5a3a");
+    crown(-0.22 * w, -0.58 * h, w * 0.62, h * 0.55, 6);
+    crown(0.22 * w, -0.62 * h, w * 0.62, h * 0.55, 6);
+    crown(0, -0.8 * h, w * 0.6, h * 0.5, 6);
+  } else if (sp.shape === "tall") crown(0, -h * 0.66, w * 1.05, h * 1.2, 9);
+  else if (sp.shape === "wide") crown(0, -h * 0.6, w * 1.05, h * 0.85, 10);
+  else crown(0, -h * 0.7, w, h, 8);
   s.sprite(blobs.map(([x, y, rx, ry]) => part(main, (c) => ell(c, x, y, rx, ry))), dark);
   s.fill((c) => blobs.forEach(([x, y, rx, ry]) => ell(c, x - rx * 0.25, y - ry * 0.35, rx * 0.5, ry * 0.4)), light);
-  // a few dark leaf clumps / blossoms
+  // a few dark leaf clumps
   s.fill((c) => {
-    for (let i = 0; i < 14; i++) ell(c, cx + (r() - 0.5) * w * 0.7, cy + (r() - 0.2) * h * 0.3, 4, 3);
+    for (let i = 0; i < 14; i++) {
+      const [bx, by, rx, ry] = blobs[Math.floor(r() * blobs.length)];
+      ell(c, bx + (r() - 0.5) * rx * 1.2, by + (r() - 0.1) * ry * 0.9, 4, 3);
+    }
   }, dark);
+  // fruit hanging in the leaves, or blossom all over
+  if (sp.deco === 1) {
+    const col = FRUITS[sp.kind % 6];
+    const n = 9 + Math.floor(r() * 12);
+    const rad = 3.6 + r() * 2.4;
+    for (let i = 0; i < n; i++) {
+      const [bx, by, rx, ry] = blobs[Math.floor(r() * blobs.length)];
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * 0.8;
+      const fx = bx + Math.cos(a) * rx * d;
+      const fy = by + Math.sin(a) * ry * d;
+      s.sprite([part(col, (c) => ell(c, fx, fy, rad, rad))], mix(col, "#000000", 0.5));
+      s.fill((c) => ell(c, fx - rad * 0.3, fy - rad * 0.35, rad * 0.28, rad * 0.28), mix(col, "#ffffff", 0.7));
+    }
+  } else if (sp.deco === 2) {
+    const col = BLOSSOMS[sp.pal === 2 ? sp.kind % 2 : sp.kind % 6];
+    const n = 14 + Math.floor(r() * 16);
+    for (let i = 0; i < n; i++) {
+      const [bx, by, rx, ry] = blobs[Math.floor(r() * blobs.length)];
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * 0.85;
+      const fx = bx + Math.cos(a) * rx * d;
+      const fy = by + Math.sin(a) * ry * d;
+      s.fill((c) => {
+        for (let k = 0; k < 5; k++) ell(c, fx + Math.cos((k / 5) * 6.283) * 3, fy + Math.sin((k / 5) * 6.283) * 3, 2.2, 2.2);
+      }, col);
+      s.fill((c) => ell(c, fx, fy, 1.5, 1.5), "#ffd23c");
+    }
+  }
 }
 
 /* ---------------------------------------------------------------- tower */
-const CARPET: [string, string][] = [
+const CARPETS: [string, string][] = [
   ["#c9a4e8", "#9a74c0"],
   ["#8fd0c0", "#5aa898"],
   ["#ffc08a", "#d98f55"],
+  ["#f4a0b8", "#c97690"],
+  ["#9bbcf0", "#6f8fc8"],
 ];
 
-function drawTower(s: PixelSurface, w: number, h: number, v: number, t: number): void {
-  void w;
-  void h;
-  const [carpet, carpetDark] = CARPET[Math.floor(v / 3) % 3];
+function drawTower(s: PixelSurface, v: number, t: number): void {
+  const sp = towerSpec(v);
+  const [carpet, dark] = CARPETS[sp.pal % 5];
   const rope = "#d8c08a";
-  // base board
-  s.sprite([part(carpet, (c) => c.fillRect(-70, -16, 140, 16))], "#4a3350");
-  // the scratching post, wrapped in rope
-  s.sprite([part(rope, (c) => c.fillRect(-12, -196, 24, 182))], "#6a5a3a");
-  s.fill((c) => {
-    for (let y = -190; y < -20; y += 9) c.fillRect(-12, y, 24, 2);
-  }, "#a8905a");
-  // a little house on the lower left
-  s.sprite([part(carpet, (c) => c.fillRect(-96, -112, 62, 60)), part(carpetDark, (c) => c.fillRect(-96, -52, 62, 6))], "#4a3350");
-  s.fill((c) => ell(c, -65, -80, 15, 17), "#2a1c34");
-  s.fill((c) => c.fillRect(-34, -100, 22, 6), carpetDark);
-  // the top platform
-  s.sprite([part(carpet, (c) => c.fillRect(-64, -204, 128, 12)), part(carpetDark, (c) => c.fillRect(-64, -192, 128, 6))], "#4a3350");
-  // a toy ball on a string, swinging
-  const sw = Math.sin(t * 2.2) * 6;
-  s.fill((c) => {
-    c.lineWidth = 3;
-    c.strokeStyle = "#000";
-    c.beginPath();
-    c.moveTo(48, -190);
-    c.lineTo(48 + sw, -146);
-    c.stroke();
-  }, "#e8e8f0");
-  s.sprite([part("#ff6f91", (c) => ell(c, 48 + sw, -138, 9, 9))], "#a03a5a");
+  const OUT = "#4a3350";
+  const deck = (cx: number, top: number, hw: number) =>
+    s.sprite([part(carpet, (c) => c.fillRect(cx - hw, -(top + 8), hw * 2, 12)), part(dark, (c) => c.fillRect(cx - hw, -(top - 4), hw * 2, 6))], OUT);
+  const post = (x0: number, x1: number, y1: number, y0 = -14) => {
+    s.sprite([part(rope, (c) => c.fillRect(x0, y1, x1 - x0, y0 - y1))], "#6a5a3a");
+    s.fill((c) => {
+      for (let y = y1 + 6; y < y0 - 4; y += 9) c.fillRect(x0, y, x1 - x0, 2);
+    }, "#a8905a");
+  };
+  const base = (hw: number) => s.sprite([part(carpet, (c) => c.fillRect(-hw, -16, hw * 2, 16))], OUT);
+  const ball = (x: number, y0: number, len: number, col = "#ff6f91") => {
+    const sw = Math.sin(t * 2.2) * 6;
+    s.fill((c) => {
+      c.lineWidth = 3;
+      c.strokeStyle = "#000";
+      c.beginPath();
+      c.moveTo(x, y0);
+      c.lineTo(x + sw, y0 + len);
+      c.stroke();
+    }, "#e8e8f0");
+    s.sprite([part(col, (c) => ell(c, x + sw, y0 + len + 8, 9, 9))], mix(col, "#000000", 0.45));
+  };
+  const door = (x: number, y: number, rx: number, ry: number) => s.fill((c) => ell(c, x, y, rx, ry), "#2a1c34");
+  switch (sp.style) {
+    case 1: {
+      // a tall post with two decks and a little bowl on the lower one
+      base(66);
+      post(-14, 14, -(sp.top - 2));
+      deck(34, 120, 40);
+      s.fill((c) => ell(c, 40, -128, 20, 6), "#2a1c34");
+      s.fill((c) => ell(c, 40, -127, 15, 4), mix(carpet, "#ffffff", 0.35));
+      deck(0, sp.top, sp.hw);
+      ball(-34, -(sp.top - 4), 38);
+      break;
+    }
+    case 2: {
+      // a stacked condo: a roomy box under a smaller box under a wide roof
+      s.sprite([part(carpet, (c) => c.fillRect(-112, -66, 224, 66)), part(dark, (c) => c.fillRect(-112, -8, 224, 8))], OUT);
+      door(-50, -30, 22, 28);
+      door(52, -34, 16, 16);
+      s.sprite([part(carpet, (c) => c.fillRect(-84, -142, 168, 76)), part(dark, (c) => c.fillRect(-84, -70, 168, 4))], OUT);
+      door(0, -104, 24, 24);
+      post(100, 114, -(sp.top - 4), -2);
+      deck(0, sp.top, sp.hw);
+      ball(-70, -(sp.top - 4), 20, "#ffd23c");
+      break;
+    }
+    case 3: {
+      // two posts, a roof deck, and a hammock slung between them
+      base(116);
+      post(-92, -66, -(sp.top - 2));
+      post(66, 92, -(sp.top - 2));
+      s.fill((c) => {
+        c.lineWidth = 11;
+        c.lineCap = "round";
+        c.strokeStyle = "#000";
+        c.beginPath();
+        c.moveTo(-70, -128);
+        c.quadraticCurveTo(0, -48, 70, -128);
+        c.stroke();
+      }, dark);
+      s.fill((c) => {
+        c.lineWidth = 3;
+        c.lineCap = "round";
+        c.strokeStyle = "#000";
+        c.beginPath();
+        c.moveTo(-66, -131);
+        c.quadraticCurveTo(0, -57, 66, -131);
+        c.stroke();
+      }, mix(carpet, "#ffffff", 0.3));
+      deck(0, sp.top, sp.hw);
+      break;
+    }
+    case 4: {
+      // stairs of boxes up to a tall tower with the platform on top
+      const step = (x0: number, x1: number, hgt: number) => s.sprite([part(carpet, (c) => c.fillRect(x0, -hgt, x1 - x0, hgt)), part(dark, (c) => c.fillRect(x0, -hgt, x1 - x0, 6))], OUT);
+      step(-124, -80, 44);
+      step(-80, -36, 88);
+      step(-36, 14, 130);
+      s.sprite([part(carpet, (c) => c.fillRect(26, -(sp.top - 4), 76, sp.top - 4))], OUT);
+      door(64, -34, 20, 24);
+      s.fill((c) => ell(c, 64, -100, 14, 14), "#2a1c34");
+      deck(sp.cx, sp.top, sp.hw);
+      ball(104, -(sp.top - 4), 34, "#5aa6ff");
+      break;
+    }
+    default: {
+      // the original: a house on the left, a post in the middle, a platform on top
+      base(70);
+      post(-12, 12, -(sp.top - 2));
+      s.sprite([part(carpet, (c) => c.fillRect(-96, -112, 62, 60)), part(dark, (c) => c.fillRect(-96, -52, 62, 6))], OUT);
+      door(-65, -80, 15, 17);
+      s.fill((c) => c.fillRect(-34, -100, 22, 6), dark);
+      deck(0, sp.top, sp.hw);
+      ball(48, -(sp.top - 4), 44);
+    }
+  }
 }
 
 /* --------------------------------------------------------------- flowers */
-export const BLOOMS = ["#ff6f91", "#ffd23c", "#ffffff", "#c77dff", "#ff9a3c", "#5aa6ff", "#ff4d5e", "#ff9cc4"];
+export const BLOOMS = ["#ff6f91", "#ffd23c", "#ffffff", "#c77dff", "#ff9a3c", "#5aa6ff", "#ff4d5e", "#ff9cc4", "#ff7a5c", "#8fd8ff", "#b9a4ff", "#fff0b8"];
+/** how many different kinds of flower there are */
+export const FLOWER_KINDS = 14;
 
-/** One flower on a stem, rooted at (x, base). */
-function drawFlower(s: PixelSurface, x: number, base: number, h: number, v: number, t: number): void {
-  const col = BLOOMS[v % 8];
-  const shape = Math.floor(v / 8) % 3;
+/** Blend two #rrggbb colours. */
+function mix(a: string, b: string, k: number): string {
+  const p = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
+  return "#" + [0, 1, 2].map((i) => Math.round(p(a, i) * (1 - k) + p(b, i) * k).toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * One flower on a stem, rooted at (x, base). The variant number picks the kind (daisy, tulip, five-petal, sunflower, rose,
+ * bluebell, lavender, dandelion clock, cherry blossom, poppy, cosmos, lily, pansy, hydrangea), its colour and a second colour.
+ */
+function drawFlower(s: PixelSurface, x: number, base: number, h: number, v: number, t: number, z = 1): void {
+  const F = (fn: (c: Ctx) => void, color: string) =>
+    s.fill((c) => {
+      c.save();
+      c.scale(z, z);
+      fn(c);
+      c.restore();
+    }, color);
+  const col = BLOOMS[v % 12];
+  const acc = BLOOMS[(Math.floor(v / 168) + 5 + (v % 12)) % 12];
+  const shape = Math.floor(v / 12) % FLOWER_KINDS;
   const sw = Math.sin(t * 1.7 + x * 0.09) * 3;
   const hx = x + sw;
   const hy = base - h;
-  s.fill((c) => {
+  const stem = shape === 7 ? "#7fbf8a" : "#2c9b55";
+  F((c) => {
     c.lineWidth = 3;
     c.lineCap = "round";
     c.strokeStyle = "#000";
@@ -350,79 +585,231 @@ function drawFlower(s: PixelSurface, x: number, base: number, h: number, v: numb
     c.moveTo(x, base);
     c.quadraticCurveTo(x + sw * 0.2, base - h * 0.5, hx, hy);
     c.stroke();
-  }, "#2c9b55");
-  s.fill((c) => {
+  }, stem);
+  F((c) => {
     ell(c, x - 6, base - h * 0.35, 6, 3, -0.6);
-    ell(c, x + 6, base - h * 0.5, 6, 3, 0.6);
+    if (shape !== 6) ell(c, x + 6, base - h * 0.5, 6, 3, 0.6);
   }, "#3fbf6a");
-  if (shape === 0) {
-    // a daisy: round petals round a bright eye
-    s.fill((c) => {
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        ell(c, hx + Math.cos(a) * 6.5, hy + Math.sin(a) * 6.5, 4.2, 4.2);
-      }
-    }, col);
-    s.fill((c) => ell(c, hx, hy, 4, 4), col === "#ffd23c" ? "#ff9a3c" : "#ffd23c");
-  } else if (shape === 1) {
-    // a tulip
-    s.fill((c) => {
-      ell(c, hx, hy + 1, 7, 8);
-      poly(c, [[hx - 7, hy - 2], [hx - 5, hy - 11], [hx - 1, hy - 4], [hx, hy - 12], [hx + 1, hy - 4], [hx + 5, hy - 11], [hx + 7, hy - 2]]);
-    }, col);
-    s.fill((c) => ell(c, hx - 2, hy, 2.5, 4), "#ffffff");
-  } else {
-    // a five-petal bloom
-    s.fill((c) => {
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
-        ell(c, hx + Math.cos(a) * 6, hy + Math.sin(a) * 6, 4.6, 3.6, a);
-      }
-    }, col);
-    s.fill((c) => ell(c, hx, hy, 3, 3), "#ffe56a");
+  const ring = (n: number, dist: number, rx: number, ry: number, off = 0) => (c: Ctx) => {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + off;
+      ell(c, hx + Math.cos(a) * dist, hy + Math.sin(a) * dist, rx, ry, a);
+    }
+  };
+  switch (shape) {
+    case 0: // a daisy: narrow petals round a bright eye
+      F(ring(8, 6.5, 4.6, 2.4), col);
+      F((c) => ell(c, hx, hy, 3.8, 3.8), col === "#ffd23c" ? "#ff9a3c" : "#ffd23c");
+      break;
+    case 1: // a tulip
+      F((c) => {
+        ell(c, hx, hy + 1, 7, 8);
+        poly(c, [[hx - 7, hy - 2], [hx - 5, hy - 11], [hx - 1, hy - 4], [hx, hy - 12], [hx + 1, hy - 4], [hx + 5, hy - 11], [hx + 7, hy - 2]]);
+      }, col);
+      F((c) => ell(c, hx - 2, hy, 2.5, 4), mix(col, "#ffffff", 0.55));
+      break;
+    case 2: // a five-petal bloom
+      F(ring(5, 6, 4.6, 3.6, -Math.PI / 2), col);
+      F((c) => ell(c, hx, hy, 3, 3), "#ffe56a");
+      break;
+    case 3: // a sunflower
+      F(ring(12, 8.5, 5.4, 2.3), "#ffb81f");
+      F(ring(12, 7.5, 5, 2.2, 0.26), "#ffd23c");
+      F((c) => ell(c, hx, hy, 6, 6), "#6b3a1e");
+      F((c) => ell(c, hx, hy, 3.2, 3.2), "#3d2010");
+      break;
+    case 4: // a rose
+      F((c) => ell(c, hx, hy, 8, 7.2), mix(col, "#000000", 0.28));
+      F((c) => ell(c, hx, hy - 0.6, 6.2, 5.4), col);
+      F((c) => ell(c, hx + 1, hy, 3.8, 3.4), mix(col, "#000000", 0.22));
+      F((c) => {
+        c.lineWidth = 1.2;
+        c.strokeStyle = "#000";
+        c.beginPath();
+        c.arc(hx, hy, 2.4, 0.4, 5.6);
+        c.arc(hx + 0.6, hy - 0.4, 5, 3.6, 8.4);
+        c.stroke();
+      }, mix(col, "#ffffff", 0.45));
+      break;
+    case 5: // a bluebell: three nodding bells
+      F((c) => {
+        for (const [bx, by] of [[-5, 3], [3, -4], [-1, 9]]) {
+          ell(c, hx + bx, hy + by - 3, 3.4, 2.6);
+          poly(c, [[hx + bx - 3.2, hy + by - 3], [hx + bx + 3.2, hy + by - 3], [hx + bx + 5.2, hy + by + 4], [hx + bx - 5.2, hy + by + 4]]);
+        }
+      }, col);
+      F((c) => {
+        for (const [bx, by] of [[-5, 3], [3, -4], [-1, 9]]) ell(c, hx + bx, hy + by + 4, 5.2, 1.4);
+      }, mix(col, "#ffffff", 0.5));
+      break;
+    case 6: // lavender: little florets all the way up the stem
+      F((c) => {
+        for (let i = 0; i < 7; i++) {
+          const yy = hy + i * 3.2;
+          const side = i % 2 ? 1 : -1;
+          ell(c, hx + side * 2.2 - sw * 0.2 * i * 0.15, yy, 2.8, 3.4);
+          ell(c, hx - side * 1.2, yy + 1.6, 2.4, 3);
+        }
+        ell(c, hx, hy - 3, 2.4, 3.6);
+      }, col);
+      break;
+    case 7: // a dandelion clock
+      F((c) => ell(c, hx, hy, 8.5, 8.5), "#f6f6fa");
+      F((c) => {
+        c.lineWidth = 1;
+        c.strokeStyle = "#000";
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          c.beginPath();
+          c.moveTo(hx, hy);
+          c.lineTo(hx + Math.cos(a) * 8.5, hy + Math.sin(a) * 8.5);
+          c.stroke();
+        }
+      }, "#c3c8dd");
+      F((c) => ell(c, hx, hy, 2.4, 2.4), "#a8aec8");
+      break;
+    case 8: // cherry blossom
+      F(ring(5, 5, 4.6, 4, -Math.PI / 2), mix(col, "#ffffff", 0.55));
+      F(ring(5, 2.6, 1.6, 1.2, -Math.PI / 2 + 0.6), "#e0457b");
+      F((c) => ell(c, hx, hy, 1.6, 1.6), "#ffe56a");
+      break;
+    case 9: // a poppy: a big crumpled cup round a dark heart
+      F((c) => {
+        ell(c, hx - 4, hy - 1, 6, 6.4);
+        ell(c, hx + 4, hy - 1, 6, 6.4);
+        ell(c, hx, hy + 3, 6.6, 5.2);
+        ell(c, hx, hy - 4, 5.6, 5);
+      }, col);
+      F((c) => ell(c, hx, hy, 2.6, 2.6), "#2a1a2a");
+      F(ring(6, 4, 0.9, 0.9), "#2a1a2a");
+      break;
+    case 10: // a cosmos: eight long petals
+      F(ring(8, 6.8, 6, 2.3), col);
+      F(ring(8, 9.5, 2.4, 1.4), mix(col, "#ffffff", 0.45));
+      F((c) => ell(c, hx, hy, 2.8, 2.8), "#ffcf2a");
+      break;
+    case 11: // a star lily
+      F((c) => {
+        const pts: [number, number][] = [];
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2 - Math.PI / 2;
+          const r = i % 2 ? 5.4 : 10.5;
+          pts.push([hx + Math.cos(a) * r, hy + Math.sin(a) * r]);
+        }
+        poly(c, pts);
+      }, col);
+      F(ring(6, 3.4, 2.2, 0.9, -Math.PI / 2), mix(col, "#000000", 0.35));
+      F(ring(3, 3, 1, 1, 0.4), acc);
+      break;
+    case 12: // a pansy
+      F((c) => {
+        ell(c, hx - 4.5, hy - 4.6, 5, 5.6);
+        ell(c, hx + 4.5, hy - 4.6, 5, 5.6);
+      }, col);
+      F((c) => {
+        ell(c, hx - 6, hy + 1, 4.6, 4.6);
+        ell(c, hx + 6, hy + 1, 4.6, 4.6);
+        ell(c, hx, hy + 5.6, 5.6, 4.8);
+      }, acc === col ? "#ffd23c" : acc);
+      F((c) => ell(c, hx, hy + 1, 3.6, 3.6), "#3a1f5a");
+      F((c) => ell(c, hx, hy + 1, 1.4, 1.4), "#ffd23c");
+      break;
+    default: // a hydrangea ball
+      F((c) => {
+        for (let j = 0; j < 3; j++) for (let i = 0; i < 4 - (j === 1 ? 0 : 1); i++) ell(c, hx + (i - (3.5 - (j === 1 ? 0 : 1)) / 2 - 0.2) * 5.2, hy + (j - 1) * 4.6, 3.1, 3.1);
+      }, col);
+      F((c) => {
+        for (let i = 0; i < 4; i++) ell(c, hx + (i - 1.5) * 4.6 + 1, hy + (i % 2 ? -3 : 3) - 1, 1.6, 1.6);
+      }, mix(col, "#ffffff", 0.6));
   }
 }
 
+const GRASS: [string, string][] = [
+  ["#3fbf6a", "#2c9b55"],
+  ["#6fcf4a", "#4aa83a"],
+  ["#2fa37a", "#1f7a58"],
+  ["#9bd84a", "#6aab2e"],
+];
+
 function drawGarden(s: PixelSurface, w: number, h: number, v: number, t: number): void {
   const r = tinyRng(v + 7);
+  const [g1, g2] = GRASS[Math.floor(r() * GRASS.length)];
+  const lush = 6 + r() * 14;
   // grass
   s.fill((c) => {
     c.beginPath();
     c.moveTo(-w / 2, 0);
-    for (let x = -w / 2; x <= w / 2; x += 6) c.lineTo(x, -8 - (Math.sin(x * 0.31 + v) * 0.5 + 0.5) * 12 - ((x / 6) % 2 === 0 ? 4 : 0));
+    for (let x = -w / 2; x <= w / 2; x += 6) c.lineTo(x, -6 - (Math.sin(x * 0.31 + v) * 0.5 + 0.5) * lush - ((x / 6) % 2 === 0 ? 4 : 0));
     c.lineTo(w / 2, 0);
     c.closePath();
     c.fill();
-  }, "#3fbf6a");
+  }, g1);
   s.fill((c) => {
     for (let x = -w / 2 + 4; x < w / 2; x += 12) c.fillRect(x, -5, 3, 5);
-  }, "#2c9b55");
-  // a bush
-  const bx = (r() - 0.5) * w * 0.6;
-  s.sprite([part("#2f9a55", (c) => ell(c, bx, -18, 26, 16)), part("#3fbf6a", (c) => ell(c, bx - 8, -22, 14, 10)), part("#2f9a55", (c) => ell(c, bx + 14, -16, 14, 11))], "#1f6a3a");
-  // flowers
-  const n = Math.max(5, Math.floor(w / 34));
-  for (let i = 0; i < n; i++) {
-    const x = -w / 2 + 18 + ((i + r() * 0.7) / n) * (w - 36);
-    drawFlower(s, x, -6, 26 + r() * (h - 44), Math.floor(r() * 1000), t);
-  }
-  // a toadstool
-  const mx = (r() - 0.5) * w * 0.8;
-  s.fill((c) => c.fillRect(mx - 3, -14, 6, 10), "#f4ecd8");
-  s.sprite([part("#ff5a5a", (c) => ell(c, mx, -16, 10, 7))], "#a02a3a");
+  }, g2);
+  // tall tufts of grass
+  const tufts = Math.floor(r() * 7);
   s.fill((c) => {
-    ell(c, mx - 4, -18, 2, 1.6);
-    ell(c, mx + 3, -16, 2, 1.6);
-  }, "#ffffff");
+    c.lineWidth = 3;
+    c.lineCap = "round";
+    c.strokeStyle = "#000";
+    for (let i = 0; i < tufts; i++) {
+      const x = (r() - 0.5) * (w - 30);
+      const hh = 16 + r() * 22;
+      for (const k of [-1, 0, 1]) {
+        c.beginPath();
+        c.moveTo(x, -4);
+        c.quadraticCurveTo(x + k * 3, -hh * 0.6, x + k * 7 + Math.sin(t * 1.5 + x) * 2, -hh);
+        c.stroke();
+      }
+    }
+  }, g2);
+  // stones
+  const stones = Math.floor(r() * 4);
+  for (let i = 0; i < stones; i++) {
+    const x = (r() - 0.5) * (w - 40);
+    s.sprite([part("#b9bcc8", (c) => ell(c, x, -6, 7 + r() * 6, 5 + r() * 3))], "#6a6e80");
+  }
+  // bushes
+  const bushes = Math.floor(r() * 3);
+  for (let i = 0; i < bushes; i++) {
+    const bx = (r() - 0.5) * w * 0.7;
+    const sc = 0.6 + r() * 0.6;
+    s.sprite([part("#2f9a55", (c) => ell(c, bx, -18 * sc, 26 * sc, 16 * sc)), part("#3fbf6a", (c) => ell(c, bx - 8 * sc, -22 * sc, 14 * sc, 10 * sc)), part("#2f9a55", (c) => ell(c, bx + 14 * sc, -16 * sc, 14 * sc, 11 * sc))], "#1f6a3a");
+  }
+  // flowers: a few kinds and a few colours, or the lot
+  const kinds = r() < 0.25 ? null : Array.from({ length: 1 + Math.floor(r() * 4) }, () => Math.floor(r() * FLOWER_KINDS));
+  const cols = r() < 0.4 ? null : Array.from({ length: 1 + Math.floor(r() * 4) }, () => Math.floor(r() * 12));
+  const spacing = 16 + r() * 34;
+  const n = Math.max(4, Math.floor(w / spacing));
+  for (let i = 0; i < n; i++) {
+    const x = -w / 2 + 14 + ((i + r() * 0.7) / n) * (w - 28);
+    const shape = kinds && r() < 0.88 ? kinds[Math.floor(r() * kinds.length)] : Math.floor(r() * FLOWER_KINDS);
+    const col = cols && r() < 0.88 ? cols[Math.floor(r() * cols.length)] : Math.floor(r() * 12);
+    drawFlower(s, x, -6, 22 + r() * Math.max(10, h - 40), shape * 12 + col + 168 * Math.floor(r() * 6), t);
+  }
+  // toadstools
+  const caps = Math.floor(r() * 4);
+  for (let i = 0; i < caps; i++) {
+    const mx = (r() - 0.5) * w * 0.85;
+    const sc = 0.7 + r() * 0.6;
+    s.fill((c) => c.fillRect(mx - 3 * sc, -14 * sc, 6 * sc, 10 * sc), "#f4ecd8");
+    s.sprite([part("#ff5a5a", (c) => ell(c, mx, -16 * sc, 10 * sc, 7 * sc))], "#a02a3a");
+    s.fill((c) => {
+      ell(c, mx - 4 * sc, -18 * sc, 2 * sc, 1.6 * sc);
+      ell(c, mx + 3 * sc, -16 * sc, 2 * sc, 1.6 * sc);
+    }, "#ffffff");
+  }
 }
 
 /* ----------------------------------------------------------- the one view */
 const ANIMATED: DecorKind[] = ["tank", "tower", "garden", "flower"];
+const animated = (kind: DecorKind, v: number) => ANIMATED.includes(kind) || (kind === "tree" && treeSpec(v).shape === "xmas");
 
 export const DecorArt = memo(function DecorArt({ kind, v, frame, layer }: { kind: DecorKind; v: number; frame: number; layer: "back" | "front" }) {
   const { w, h } = decorSize(kind, v);
   const t = frame / 8;
-  const dep = `${kind}:${v}:${layer}:${ANIMATED.includes(kind) ? frame : 0}`;
+  const dep = `${kind}:${v}:${layer}:${animated(kind, v) ? frame : 0}`;
   return (
     <Art
       w={w + 20}
@@ -437,16 +824,16 @@ export const DecorArt = memo(function DecorArt({ kind, v, frame, layer }: { kind
             drawBed(s, w, h, v, layer === "front");
             break;
           case "tree":
-            drawTree(s, w, h, v);
+            drawTree(s, w, h, v, t);
             break;
           case "tower":
-            drawTower(s, w, h, v, t);
+            drawTower(s, v, t);
             break;
           case "garden":
             drawGarden(s, w, h, v, t);
             break;
           case "flower":
-            drawFlower(s, 0, -2, 56, v, t);
+            drawFlower(s, 0, -2, 34 + (Math.floor(v / 2016) % 7) * 4, v, t, 1.5);
             break;
         }
       }}

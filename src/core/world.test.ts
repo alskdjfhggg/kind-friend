@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { gardenSpec, towerSpec, treeSpec } from "./decor";
 import { World, type ActKind, type Surface } from "./world";
 import {
   catTarget,
@@ -1138,3 +1139,69 @@ describe("background decor, the lizard and gifts", () => {
 });
 
 
+
+describe("decor variety", () => {
+  it("trees, towers and gardens come in many looks, all with sensible sizes", () => {
+    const shapes = new Set<string>();
+    const pals = new Set<number>();
+    const decos = new Set<number>();
+    const styles = new Set<number>();
+    const widths: number[] = [];
+    for (let v = 0; v < 400; v++) {
+      const t = treeSpec(v);
+      shapes.add(t.shape);
+      pals.add(t.pal);
+      decos.add(t.deco);
+      expect(t.h).toBeGreaterThan(200);
+      expect(t.w).toBeGreaterThan(100);
+      const tw = towerSpec(v);
+      styles.add(tw.style);
+      expect(tw.top).toBeLessThan(tw.h);
+      expect(Math.abs(tw.cx) + tw.hw).toBeLessThanOrEqual(tw.w / 2);
+      widths.push(gardenSpec(v).w);
+    }
+    expect(shapes.size).toBe(6);
+    expect(pals.size).toBe(5);
+    expect(decos.size).toBe(3);
+    expect(styles.size).toBe(5);
+    expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(300);
+  });
+
+  it("the cat can still perch on every style of tower", () => {
+    for (let style = 0; style < 5; style++) {
+      const w = new World(seeded(style + 1), 1280, 720);
+      w["eggMean"] = 1e12;
+      w["lizardT"] = 1e12;
+      const d = w.addDecor("tower", { x: 500, v: style });
+      expect(towerSpec(d.v).style).toBe(style);
+      let up = false;
+      for (let i = 0; i < 30 * 200 && !up; i++) {
+        w.update(DT);
+        if (i % 90 === 0 && w.cat.perch <= 0) w["startTowerPerch"](d);
+        up = w.cat.perch > 0 && !w.cat.airborne;
+        expect(finite(w)).toBe(true);
+      }
+      expect(up).toBe(true);
+    }
+  }, 60000);
+
+  it("lizards differ in size, route and who chases whom", () => {
+    const scales: number[] = [];
+    const modes = new Set<string>();
+    const w = new World(seeded(9), 1280, 720);
+    w["eggMean"] = 1e12;
+    w["lizardT"] = 1e12;
+    for (let i = 0; i < 60; i++) {
+      w.lizard = null;
+      w["startLizard"]();
+      scales.push(w.lizard!.scale);
+      modes.add(w.lizard!.mode);
+      run(w, 40);
+      expect(finite(w)).toBe(true);
+    }
+    expect(modes.size).toBe(2);
+    expect(Math.min(...scales)).toBeLessThan(1);
+    expect(Math.max(...scales)).toBeGreaterThan(4);
+    expect(Math.max(...scales)).toBeLessThanOrEqual(10.01);
+  }, 60000);
+});

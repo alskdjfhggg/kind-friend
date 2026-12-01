@@ -1,5 +1,9 @@
 import { createRoot } from "react-dom/client";
 import "./styles.css";
+import { isTauri } from "./core/window";
+
+// In a browser (a phone, say) there is no desktop to roam over, so the page gets a room of its own.
+if (!isTauri()) document.documentElement.classList.add("web");
 
 const root = createRoot(document.getElementById("root")!);
 

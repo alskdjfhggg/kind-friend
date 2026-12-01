@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Stage } from "./components/Stage";
+import { viewScale } from "./core/window";
 import { World, type EggKind } from "./core/world";
 
 const EGGS: { kind: EggKind; name: string; note: string }[] = [
@@ -89,7 +90,7 @@ async function waitDone(w: World, kind: EggKind, ms = 45000): Promise<void> {
 
 export function Eggs() {
   const [world] = useState(() => {
-    const w = new World(Math.random, window.innerWidth, window.innerHeight);
+    const w = new World(Math.random, window.innerWidth / viewScale(), window.innerHeight / viewScale());
     w["eggMean"] = 1e12;
     w["lizardT"] = 1e12;
     (window as unknown as { __world: World }).__world = w;
@@ -101,7 +102,7 @@ export function Eggs() {
   const stop = useRef(false);
 
   useEffect(() => {
-    const onResize = () => world.setBounds(window.innerWidth, window.innerHeight);
+    const onResize = () => world.setBounds(window.innerWidth / viewScale(), window.innerHeight / viewScale());
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [world]);

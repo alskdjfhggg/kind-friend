@@ -11,6 +11,15 @@ export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/**
+ * How much the whole scene is shrunk to fit: a phone is a fraction of the width of the desktop the
+ * pets were drawn for. 1 on the desktop (and on any browser window wide enough).
+ */
+export function viewScale(): number {
+  if (isTauri() || typeof window === "undefined") return 1;
+  return Math.max(0.45, Math.min(1, window.innerWidth / 800));
+}
+
 export interface Overlay {
   /** top-left of the window in physical screen pixels */
   x: number;

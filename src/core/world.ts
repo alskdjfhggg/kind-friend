@@ -26,7 +26,7 @@ import {
   type PlushPose,
   type TailState,
 } from "./rig";
-import { decorShapes, decorSize, type Decor, type DecorKind } from "./decor";
+import { decorShapes, decorSize, towerSpec, treeSpec, type Decor, type DecorKind } from "./decor";
 
 /** Ledge ids at or above this belong to decor (a cat tower), not to desktop windows. */
 const TOWER_LEDGE = 1_000_000;
@@ -269,6 +269,8 @@ export interface Fx {
   next: number;
   /** which style of show (each egg picks one, so no two are alike) */
   theme: number;
+  /** the one or two kinds of burst / shooting star this show sticks to */
+  styles: number[];
   finale: boolean;
 }
 
@@ -288,6 +290,13 @@ export interface Lizard {
   pause: number;
   /** 1 while dashing, 0 while frozen (it freezes in place every so often) */
   moving: number;
+  /** "flee": the bunny runs after the lizard; "chase": the lizard runs after the bunny */
+  mode: "flee" | "chase";
+  /** run speed (px/s) */
+  speed: number;
+  /** chase mode: how long it keeps after the bunny, and whether it is on its way out of the screen */
+  dur: number;
+  exit: boolean;
 }
 
 /** The top edge of a window, in stage px. */
@@ -1583,7 +1592,7 @@ export class World {
         anim = "belly";
         break;
       case "hangpeek":
-        anim = "lookdown";
+        anim = "hangdown";
         break;
       case "void":
         anim = "sit";
@@ -2618,7 +2627,17 @@ export class World {
   /** Fireworks, shooting stars or a disco, with the cat enjoying the show. Every one picks its own style. */
   private startFx(k: Fx["k"]): void {
     this.fxBursts = [];
-    this.fx = { k, t: 0, dur: k === "disco" ? 9 : k === "fireworks" ? 9 : 8, next: 0.3, theme: Math.floor(this.rng() * 4), finale: false };
+    // each show sticks to one kind of burst, or two, picked at random
+    const kinds = k === "fireworks" ? 7 : k === "meteor" ? 6 : 0;
+    const styles: number[] = [];
+    if (kinds) {
+      styles.push(Math.floor(this.rng() * kinds));
+      if (this.rng() < 0.45) {
+        const b = (styles[0] + 1 + Math.floor(this.rng() * (kinds - 1))) % kinds;
+        styles.push(b);
+      }
+    }
+    this.fx = { k, t: 0, dur: k === "disco" ? 9 : k === "fireworks" ? 9 : 8, next: 0.3, theme: Math.floor(this.rng() * 4), styles, finale: false };
     if (k === "disco") {
       const n = 9 + Math.floor(this.rng() * 4);
       const anims: CatAnim[] = ["dance", "dance", "happy", "wave", "bow"];
@@ -2794,7 +2813,7 @@ export class World {
     f.next -= dt;
     if (f.k === "fireworks") {
       // each show has its own style and palette
-      const styles = [[1, 1, 0, 6, 6], [3, 3, 2, 0, 4], [0, 1, 2, 3, 4, 5, 6], [0, 5, 4, 2]][f.theme];
+      const styles = f.styles;
       const pals: FwC[][] = [["R", "P", "W"], ["Y", "O", "W"], ["R", "G", "B", "Y", "P", "C", "O"], ["B", "C", "W", "G"]];
       const launch = (x: number, delay: number) => {
         const y = this.h * (0.12 + this.rng() * 0.3);
@@ -2817,8 +2836,8 @@ export class World {
         return false;
       });
     } else if (f.k === "meteor") {
-      const styles = [[0, 0, 5], [1, 1, 1, 0], [2, 2, 4, 5], [3, 3, 4, 0]][f.theme];
-      const pals: FwC[][] = [["W"], ["R", "P", "W"], ["Y", "O", "R"], ["Y", "O", "W"]];
+      const styles = f.styles;
+      const pals: FwC[][] = [["W", "C", "B"], ["R", "P", "W"], ["Y", "O", "R"], ["Y", "O", "W"]];
       if (f.next <= 0 && f.t < f.dur - 1.4) {
         f.next = 0.35 + this.rng() * 0.8;
         this.meteor(styles[Math.floor(this.rng() * styles.length)], pals[f.theme]);
@@ -2938,14 +2957,15 @@ export class World {
 
   /** The cat tower's top platform. */
   private towerLedge(d: Decor): Ledge {
-    return { id: TOWER_LEDGE + d.id, x0: d.x - 62, x1: d.x + 62, y: this.floorY - 196 };
+    const sp = towerSpec(d.v);
+    return { id: TOWER_LEDGE + d.id, x0: d.x + sp.cx - sp.hw, x1: d.x + sp.cx + sp.hw, y: this.floorY - sp.top };
   }
 
   private startTowerPerch(d: Decor): boolean {
     const c = this.cat;
     if (c.carrying || c.hugging || c.perch > 0 || this.restrictFlag) return false;
     this.perchLedge = this.towerLedge(d);
-    this.perchLandX = d.x + (this.rng() - 0.5) * 16;
+    this.perchLandX = d.x + towerSpec(d.v).cx + (this.rng() - 0.5) * 16;
     const dir = d.x >= c.x ? 1 : -1;
     const take = clamp(d.x - dir * 120, 40, this.w - 40);
     this.face(dir);
@@ -3019,9 +3039,17 @@ export class World {
 
   /** Flowers or a tank appearing is a surprise: a field of flowers sprouts all along the floor and petals blow about. */
   private startGarden(): void {
-    const n = 14 + Math.floor(this.rng() * 8);
+    // a different field every time: how long it is, how thick, and which kinds and colours grow in it
+    const span = (0.3 + this.rng() * 0.7) * (this.w - 80);
+    const x0 = 40 + this.rng() * (this.w - 80 - span);
+    const n = Math.max(6, Math.round((span / 70) * (0.6 + this.rng() * 1.2)));
+    const kinds = Array.from({ length: 1 + Math.floor(this.rng() * 5) }, () => Math.floor(this.rng() * 14));
+    const cols = this.rng() < 0.4 ? null : Array.from({ length: 1 + Math.floor(this.rng() * 4) }, () => Math.floor(this.rng() * 12));
     for (let i = 0; i < n; i++) {
-      this.addDecor("flower", { x: 40 + ((i + this.rng() * 0.8) / n) * (this.w - 80), v: Math.floor(this.rng() * 1000), temp: true, life: 34 + this.rng() * 8, delay: i * 0.1 + this.rng() * 0.15 });
+      const shape = this.rng() < 0.25 ? Math.floor(this.rng() * 14) : kinds[Math.floor(this.rng() * kinds.length)];
+      const col = cols && this.rng() < 0.85 ? cols[Math.floor(this.rng() * cols.length)] : Math.floor(this.rng() * 12);
+      const v = shape * 12 + col + 168 * Math.floor(this.rng() * 6) + 2016 * Math.floor(this.rng() * 9);
+      this.addDecor("flower", { x: x0 + ((i + this.rng() * 0.8) / n) * span, v, temp: true, life: 34 + this.rng() * 8, delay: i * 0.08 + this.rng() * 0.15 });
     }
     this.weather = { kind: "petal", until: this.time + 28 };
     this.face(this.rng() < 0.5 ? -1 : 1);
@@ -3056,7 +3084,7 @@ export class World {
 
   private giftPick(): void {
     const c = this.cat;
-    const f = this.addDecor("flower", { x: c.x, v: Math.floor(this.rng() * 1000), temp: true, life: 70 });
+    const f = this.addDecor("flower", { x: c.x, v: Math.floor(this.rng() * 20000), temp: true, life: 70 });
     f.carried = true;
     this.gift = f;
     this.giftSince = this.time;
@@ -3123,6 +3151,7 @@ export class World {
         const m = this.catToWorld(c.pose.head[0] + 52, c.pose.head[1] + 24);
         g.x = m.x;
         g.y = m.y;
+        g.dir = c.facing;
       }
     }
     // up on a tower: it moves when the tower is dragged, and the cat comes down if it is taken away
@@ -3152,8 +3181,13 @@ export class World {
       for (const d of this.decor) {
         if (d.carried || this.time < d.born) continue;
         if (d.kind === "tree") {
-          const style = Math.floor(d.v / 3) % 3;
-          if (style > 0) this.spawn(style === 2 ? "petal" : "leaf", { x: d.x + (this.rng() - 0.5) * d.w * 0.7, y: d.y - d.h * (0.45 + this.rng() * 0.3) }, { vx: (this.rng() - 0.5) * 20, vy: 22 + this.rng() * 14, sw: 14, life: 5, size: 0.8 });
+          // pink trees shed petals, red ones drop autumn leaves, gold ones a few; green ones now and then
+          const sp = treeSpec(d.v);
+          const rate = sp.shape === "xmas" || sp.shape === "pine" ? 0 : sp.pal === 3 ? 1 : sp.pal === 2 ? 0.8 : sp.pal === 4 ? 0.6 : 0.2;
+          if (this.rng() < rate) {
+            const crownY = d.y - d.h * (sp.shape === "wide" ? 0.62 : 0.7);
+            this.spawn(sp.pal === 2 ? "petal" : "leaf", { x: d.x + (this.rng() - 0.5) * d.w * 0.7, y: crownY + (this.rng() - 0.2) * d.h * 0.2 }, { vx: (this.rng() - 0.5) * 20, vy: 22 + this.rng() * 14, sw: 14, life: 5, size: 0.8 });
+          }
         } else if (d.kind === "garden" && this.rng() < 0.3 && !this.particles.some((q) => q.kind === "butterfly")) {
           this.spawn("butterfly", { x: d.x + (this.rng() - 0.5) * d.w * 0.6, y: d.y - 50 - this.rng() * 50 }, { vx: (this.rng() - 0.5) * 30, vy: -8, life: 8, size: 0.7, sw: 24 });
         }
@@ -3162,38 +3196,94 @@ export class World {
   }
 
   /* -------------------------------------------------------------- lizard */
-  /** A white lizard with red eyes dashes about the screen and the bunny runs after it. */
+  /** A white lizard with red eyes (any size, up to ten times the usual) dashes about the screen; sometimes the bunny chases it, sometimes it chases the bunny. */
   private startLizard(): void {
     const w = this.w;
     const fy = this.floorY;
     const right = this.rng() < 0.5;
+    const r = this.rng();
+    // mostly small to middling, now and then enormous
+    const scale = r < 0.5 ? 0.45 + this.rng() * 0.8 : r < 0.82 ? 1.25 + this.rng() * 1.75 : 3 * Math.pow(10 / 3, this.rng());
+    const speed = 470 * clamp(Math.sqrt(scale), 0.85, 3.5);
+    const M = 200 * scale;
+    const mode: Lizard["mode"] = this.rng() < 0.5 ? "flee" : "chase";
     const pts: Lizard["pts"] = [];
-    const wall = this.rng() < 0.45;
-    // built heading right, then mirrored if it is to run the other way
-    pts.push({ x: -90, y: fy, rot: 0, flip: 1 });
-    if (wall) {
-      pts.push({ x: w - 10, y: fy, rot: 0, flip: 1 });
-      pts.push({ x: w - 10, y: 16, rot: -90, flip: 1 });
-      pts.push({ x: 10, y: 16, rot: 180, flip: 1 });
-      pts.push({ x: 10, y: fy, rot: 90, flip: 1 });
-      pts.push({ x: w + 90, y: fy, rot: 0, flip: 1 });
+    let free = false;
+    if (mode === "flee") {
+      const kind = this.pick<string>([["floor", 0.3], ["edge", scale <= 2.5 ? 0.25 : 0], ["free", 0.45]]);
+      // built heading right, then mirrored if it is to run the other way
+      pts.push({ x: -M, y: fy, rot: 0, flip: 1 });
+      if (kind === "edge") {
+        pts.push({ x: w - 10, y: fy, rot: 0, flip: 1 });
+        pts.push({ x: w - 10, y: 16, rot: -90, flip: 1 });
+        pts.push({ x: 10, y: 16, rot: 180, flip: 1 });
+        pts.push({ x: 10, y: fy, rot: 90, flip: 1 });
+        pts.push({ x: w + M, y: fy, rot: 0, flip: 1 });
+      } else if (kind === "free") {
+        // straight across the middle of the screen, all over the place
+        free = true;
+        const n = 2 + Math.floor(this.rng() * 3);
+        const top = Math.max(60, this.h * 0.18);
+        for (let i = 0; i < n; i++) {
+          const x = w * (0.08 + 0.84 * ((i + this.rng() * 0.8) / n));
+          const y = this.rng() < 0.25 ? fy : top + this.rng() * (fy - top);
+          pts.push({ x, y, rot: 0, flip: 1 });
+        }
+        pts.push({ x: w + M, y: this.rng() < 0.4 ? fy : top + this.rng() * (fy - top), rot: 0, flip: 1 });
+      } else {
+        const x1 = w * (0.35 + this.rng() * 0.3);
+        const back = 90 + this.rng() * 220;
+        pts.push({ x: x1, y: fy, rot: 0, flip: 1 });
+        pts.push({ x: x1 - back, y: fy, rot: 0, flip: -1 });
+        pts.push({ x: clamp(x1 + 200 + this.rng() * 400, 0, w - 60), y: fy, rot: 0, flip: 1 });
+        pts.push({ x: w + M, y: fy, rot: 0, flip: 1 });
+      }
     } else {
-      const x1 = w * (0.35 + this.rng() * 0.3);
-      const back = 90 + this.rng() * 220;
-      pts.push({ x: x1, y: fy, rot: 0, flip: 1 });
-      pts.push({ x: x1 - back, y: fy, rot: 0, flip: -1 });
-      pts.push({ x: clamp(x1 + 200 + this.rng() * 400, 0, w - 60), y: fy, rot: 0, flip: 1 });
-      pts.push({ x: w + 90, y: fy, rot: 0, flip: 1 });
+      pts.push({ x: -M, y: fy, rot: 0, flip: 1 }, { x: w + M, y: fy, rot: 0, flip: 1 });
     }
     const route = right ? pts : pts.map((p) => ({ x: w - p.x, y: p.y, rot: -p.rot, flip: (-p.flip) as 1 | -1 }));
-    this.lizard = { x: route[0].x, y: route[0].y, rot: 0, flip: right ? 1 : -1, t: 0, scale: 1, pts: route, seg: 0, along: 0, pause: 0.4, moving: 0 };
-    const c = this.cat;
+    if (free) {
+      // face wherever it is going (never upside down)
+      for (let i = 1; i < route.length; i++) {
+        const a = route[i - 1];
+        const b = route[i];
+        const th = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+        if (Math.cos((th * Math.PI) / 180) >= 0) {
+          b.rot = th;
+          b.flip = 1;
+        } else {
+          b.rot = th > 0 ? th - 180 : th + 180;
+          b.flip = -1;
+        }
+      }
+      route[0].rot = route[1].rot;
+      route[0].flip = route[1].flip;
+    }
+    const first = route[0];
+    this.lizard = {
+      x: first.x,
+      y: first.y,
+      rot: first.rot,
+      flip: first.flip,
+      t: 0,
+      scale,
+      pts: route,
+      seg: 0,
+      along: 0,
+      pause: mode === "chase" ? 0.1 : 0.4,
+      moving: 0,
+      mode,
+      speed: mode === "chase" ? speed * 0.62 : speed,
+      dur: 7 + this.rng() * 5,
+      exit: false,
+    };
+    // coming from the left: the bunny starts away from it
+    if (mode === "chase") this.lizard.flip = right ? 1 : -1;
     if (this.canSettle()) {
       this.face(right ? -1 : 1);
       this.setAct("alert", { dur: 2 });
       this.puffAboveHead("excl", 1, { life: 0.9 });
     }
-    void c;
   }
 
   private endLizard(): void {
@@ -3220,36 +3310,72 @@ export class World {
       }
       return;
     }
+    const p = this.plush;
+    const M = 200 * L.scale;
     L.t += dt;
-    if (L.pause > 0) {
-      L.pause -= dt;
-      L.moving = Math.max(0, L.moving - dt * 8);
-    } else {
+    if (L.mode === "chase") {
+      // the lizard runs after the bunny (which runs for its life), then gives up and leaves the way it came
       L.moving = Math.min(1, L.moving + dt * 8);
-      const a = L.pts[L.seg];
-      const b = L.pts[L.seg + 1];
-      const len = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
-      L.along += 470 * dt;
-      const f = Math.min(1, L.along / len);
-      L.x = a.x + (b.x - a.x) * f;
-      L.y = a.y + (b.y - a.y) * f;
-      L.rot = b.rot;
-      L.flip = b.flip;
-      if (L.along >= len) {
-        L.seg++;
-        L.along = 0;
-        if (L.seg >= L.pts.length - 1) {
+      L.rot = 0;
+      const fy = this.floorY;
+      L.y = fy;
+      if (!L.exit && (L.t > L.dur || !p.present || p.mode !== "free")) L.exit = true;
+      let dir: number;
+      if (L.exit) dir = L.x < this.w / 2 ? -1 : 1;
+      else dir = p.x >= L.x ? 1 : -1;
+      // catching up speeds it, a bunny that is far ahead is run down slowly
+      L.x += dir * L.speed * dt;
+      L.flip = dir as 1 | -1;
+      if (L.exit) {
+        if (L.x < -M * 1.2 || L.x > this.w + M * 1.2) {
           this.endLizard();
           return;
         }
-      } else if (b.rot === 0 && L.along > 80 && L.x > 140 && L.x < this.w - 140 && this.rng() < dt * 0.6) {
-        // it freezes for a moment, as lizards do
-        L.pause = 0.35 + this.rng() * 0.7;
+      } else if (p.present && p.mode === "free" && p.resting && !p.over && p.pendingHop < 0) {
+        // away from the lizard; cornered, it dashes back past it
+        let away = p.x >= L.x ? this.w - 70 : 70;
+        if (p.x > this.w - 110 && p.x >= L.x) away = 70;
+        else if (p.x < 110 && p.x < L.x) away = this.w - 70;
+        p.walkTo = away;
       }
+    } else {
+      if (L.pause > 0) {
+        L.pause -= dt;
+        L.moving = Math.max(0, L.moving - dt * 8);
+      } else {
+        L.moving = Math.min(1, L.moving + dt * 8);
+        const a = L.pts[L.seg];
+        const b = L.pts[L.seg + 1];
+        const len = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+        L.along += L.speed * dt;
+        const f = Math.min(1, L.along / len);
+        L.x = a.x + (b.x - a.x) * f;
+        L.y = a.y + (b.y - a.y) * f;
+        if (b.flip !== L.flip) {
+          L.rot = b.rot;
+          L.flip = b.flip;
+        } else {
+          // turns a corner smoothly
+          let d = b.rot - L.rot;
+          while (d > 180) d -= 360;
+          while (d < -180) d += 360;
+          L.rot += d * Math.min(1, dt * 12);
+        }
+        if (L.along >= len) {
+          L.seg++;
+          L.along = 0;
+          if (L.seg >= L.pts.length - 1) {
+            this.endLizard();
+            return;
+          }
+        } else if (L.along > 80 && L.x > 140 && L.x < this.w - 140 && this.rng() < dt * 0.6) {
+          // it freezes for a moment, as lizards do
+          L.pause = 0.35 + this.rng() * 0.7;
+        }
+      }
+      // the bunny gives chase, wherever on the screen the lizard is
+      if (L.x > 20 && L.x < this.w - 20 && p.present && p.mode === "free" && p.resting && !p.over && p.pendingHop < 0) p.walkTo = clamp(L.x, 60, this.w - 60);
     }
-    // the bunny gives chase while the lizard is on the floor
-    const p = this.plush;
-    if (L.rot === 0 && L.x > 0 && L.x < this.w && p.present && p.mode === "free" && p.resting && !p.over && p.pendingHop < 0) p.walkTo = clamp(L.x, 60, this.w - 60);
     // and the cat keeps an eye on it
     if (Math.floor(L.t * 2) !== Math.floor((L.t - dt) * 2) && this.canSettle() && Math.abs(L.x - c.x) > 80 && L.x > 0 && L.x < this.w) this.face(L.x - c.x);
   }

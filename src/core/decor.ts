@@ -23,6 +23,103 @@ export interface Decor {
   born: number;
   die: number;
   carried: boolean;
+  /** which way the cat carrying it is facing (-1 / 1): a flower is held across the mouth */
+  dir?: number;
+}
+
+/** A tiny deterministic generator so a tank's fish are always the same fish. */
+export function tinyRng(seed: number): () => number {
+  let a = (seed >>> 0) + 0x6d2b79f5;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickIndex(r: () => number, weights: number[]): number {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  let x = r() * sum;
+  for (let i = 0; i < weights.length; i++) {
+    x -= weights[i];
+    if (x <= 0) return i;
+  }
+  return weights.length - 1;
+}
+
+/* ----------------------------------------------------------------- trees */
+export type TreeShape = "round" | "tall" | "wide" | "cloud" | "pine" | "xmas";
+export const TREE_SHAPES: TreeShape[] = ["round", "tall", "wide", "cloud", "pine", "xmas"];
+
+export interface TreeSpec {
+  shape: TreeShape;
+  /** 0 dark green, 1 light green, 2 pink, 3 red (autumn: drops leaves), 4 gold */
+  pal: number;
+  /** 0 nothing, 1 fruit, 2 blossom */
+  deco: number;
+  /** which fruit / blossom colour set */
+  kind: number;
+  w: number;
+  h: number;
+}
+
+/** What a tree looks like: its shape, size, leaf colour and whether it carries fruit or flowers (all from the variant number). */
+export function treeSpec(v: number): TreeSpec {
+  const r = tinyRng(v * 131 + 17);
+  const shape = TREE_SHAPES[pickIndex(r, [3, 1.6, 1.8, 2, 1.5, 0.9])];
+  let pal = pickIndex(r, [3, 2.4, 2.2, 2, 0.8]);
+  const conifer = shape === "pine" || shape === "xmas";
+  if (conifer) pal = r() < 0.7 ? 0 : 1;
+  const deco = conifer ? 0 : pickIndex(r, [5, 3, 2.2]);
+  const kind = Math.floor(r() * 6);
+  const h = Math.round(shape === "xmas" ? 300 + r() * 160 : shape === "pine" ? 290 + r() * 190 : shape === "wide" ? 230 + r() * 140 : 240 + r() * 220);
+  const ratio = shape === "tall" ? 0.5 + r() * 0.15 : shape === "wide" ? 0.95 + r() * 0.35 : shape === "pine" ? 0.5 + r() * 0.15 : shape === "xmas" ? 0.6 + r() * 0.12 : 0.68 + r() * 0.25;
+  return { shape, pal, deco, kind, w: Math.round(h * ratio), h };
+}
+
+/* ----------------------------------------------------------------- tower */
+export interface TowerSpec {
+  /** 0 house and post, 1 tall twin deck, 2 condo, 3 hammock, 4 stairs */
+  style: number;
+  /** carpet colour */
+  pal: number;
+  w: number;
+  h: number;
+  /** the top platform the cat sits on: centre offset, half width, height above the floor */
+  cx: number;
+  hw: number;
+  top: number;
+}
+
+export function towerSpec(v: number): TowerSpec {
+  const style = v % 5;
+  const pal = Math.floor(v / 5) % 5;
+  switch (style) {
+    case 1:
+      return { style, pal, w: 190, h: 290, cx: 0, hw: 50, top: 240 };
+    case 2:
+      return { style, pal, w: 250, h: 190, cx: 0, hw: 92, top: 150 };
+    case 3:
+      return { style, pal, w: 240, h: 240, cx: 0, hw: 92, top: 184 };
+    case 4:
+      return { style, pal, w: 250, h: 230, cx: 64, hw: 52, top: 172 };
+    default:
+      return { style: 0, pal, w: 210, h: 260, cx: 0, hw: 62, top: 196 };
+  }
+}
+
+/* ---------------------------------------------------------------- garden */
+export interface GardenSpec {
+  w: number;
+  h: number;
+}
+
+export function gardenSpec(v: number): GardenSpec {
+  const r = tinyRng(v * 17 + 3);
+  // anything from a small patch to a long flower bed
+  return { w: Math.round(170 + Math.pow(r(), 1.3) * 420), h: Math.round(70 + r() * 70) };
 }
 
 /** Overall width / height in px of a decor of this kind and variant. */
@@ -41,25 +138,20 @@ export function decorSize(kind: DecorKind, v: number): { w: number; h: number } 
         { w: 190, h: 94 },
         { w: 170, h: 110 },
       ][s];
-    case "tree":
-      return [
-        { w: 230, h: 330 },
-        { w: 280, h: 400 },
-        { w: 210, h: 300 },
-      ][s];
-    case "tower":
-      return { w: 190, h: 250 };
+    case "tree": {
+      const t = treeSpec(v);
+      return { w: t.w, h: t.h };
+    }
+    case "tower": {
+      const t = towerSpec(v);
+      return { w: t.w, h: t.h };
+    }
     case "garden":
-      return [
-        { w: 300, h: 78 },
-        { w: 400, h: 92 },
-        { w: 340, h: 110 },
-      ][s];
+      return gardenSpec(v);
     case "flower":
-      return { w: 40, h: 70 };
+      return { w: 70, h: 120 };
   }
 }
-
 /** Where a piece can be grabbed, as boxes / ellipses relative to its bottom centre (a tree is only its trunk and its crown). */
 export function decorShapes(d: Pick<Decor, "kind" | "w" | "h">): { x: number; y: number; w: number; h: number; round: boolean }[] {
   if (d.kind === "tree") {
@@ -69,18 +161,6 @@ export function decorShapes(d: Pick<Decor, "kind" | "w" | "h">): { x: number; y:
     ];
   }
   return [{ x: -d.w / 2, y: -d.h, w: d.w, h: d.h, round: false }];
-}
-
-/** A tiny deterministic generator so a tank's fish are always the same fish. */
-export function tinyRng(seed: number): () => number {
-  let a = (seed >>> 0) + 0x6d2b79f5;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 export interface TankFish {
