@@ -658,6 +658,9 @@ export class World {
     this.moodDrift = 40 + this.rng() * 40;
     this.weatherTimer = 120 + this.rng() * 180;
     this.plushFidgetT = 6 + this.rng() * 10;
+    // a real launch opens on the dead television: twenty seconds of snow, then the pets.
+    // seeded worlds (the tests) never get one unasked
+    if (rng === Math.random) this.startFx("static");
   }
 
   /* ------------------------------------------------------------ geometry */
