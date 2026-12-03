@@ -30,6 +30,7 @@ const EGGS: { kind: EggKind; name: string; note: string }[] = [
   { kind: "butterflies", name: "蝴蝶群", note: "蝴蝶从屏幕两边飞进来，猫盯着看" },
   { kind: "fireflies", name: "萤火虫夜", note: "一群萤火虫在屏幕上飞，猫跟着看" },
   { kind: "snowfall", name: "大雪", note: "雪下得很大，猫会打喷嚏" },
+  { kind: "static", name: "坏电视", note: "整屏无规律雪花，大约二十秒，然后恢复" },
 ];
 
 /** Behaviours to look at on their own (not surprises). */

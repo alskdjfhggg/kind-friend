@@ -1,4 +1,4 @@
-import { memo, useEffect, useReducer, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { PixelCat, PixelGlyph, PixelPlush, PixelPuddle, PixelShadow } from "./Sprites";
 import { DecorArt, LizardArt } from "./Decor";
 import { decorShapes, MENU_DECOR, xmasVariant, type DecorKind } from "../core/decor";
@@ -44,6 +44,95 @@ function decorPop(born: number, die: number, now: number): number {
 
 /** particles with a second frame (flapping, tumbling, glowing): frames per second */
 const FLIP: Record<string, number> = { butterfly: 7, petal: 3, leaf: 2.5, firefly: 1.5 };
+
+const SNOW_W = 480;
+const SNOW_H = 270;
+
+/** No-signal television: fine irregular snow, with the odd row torn sideways. Redrawn every frame. */
+function TvSnow({ t }: { t: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const frame = useRef<ImageData | null>(null);
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d", { alpha: false });
+    if (!canvas || !ctx) return;
+    if (canvas.width !== SNOW_W) {
+      canvas.width = SNOW_W;
+      canvas.height = SNOW_H;
+      frame.current = ctx.createImageData(SNOW_W, SNOW_H);
+    }
+    const img = frame.current;
+    if (!img) return;
+    const d = img.data;
+    let s = (Math.imul(Math.floor(t * 1000), 1664525) + 1013904223) >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    // the whole picture breathes in brightness, the way a detuned set does
+    const gain = 0.45 + rnd() * 0.9;
+    const roll = Math.floor(t * (12 + (Math.floor(t * 3) % 5) * 9)) % SNOW_H;
+    for (let y = 0; y < SNOW_H; y++) {
+      const yy = (y + roll) % SNOW_H;
+      for (let x = 0; x < SNOW_W; x++) {
+        const n = rnd();
+        let r: number;
+        let g: number;
+        let b: number;
+        if (rnd() < 0.82) {
+          const v = n * 255 * gain;
+          r = g = b = v;
+        } else {
+          // a colour speck, not a stripe: each channel wanders off on its own
+          r = rnd() * 255 * gain;
+          g = rnd() * 255 * gain;
+          b = rnd() * 255 * gain;
+        }
+        const i = (yy * SNOW_W + x) * 4;
+        d[i] = r;
+        d[i + 1] = g;
+        d[i + 2] = b;
+        d[i + 3] = 255;
+      }
+      // yank this row sideways: it is still snow, just out of sync
+      if (rnd() < 0.02) {
+        const shift = 8 + Math.floor(rnd() * SNOW_W * 0.4);
+        const tmp = new Uint8ClampedArray(SNOW_W * 4);
+        const base = yy * SNOW_W * 4;
+        tmp.set(d.subarray(base, base + SNOW_W * 4));
+        for (let x = 0; x < SNOW_W; x++) {
+          const from = ((x + shift) % SNOW_W) * 4;
+          const i = base + x * 4;
+          d[i] = tmp[from];
+          d[i + 1] = tmp[from + 1];
+          d[i + 2] = tmp[from + 2];
+          d[i + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  });
+  // a real set drops to black or blows out to white for a frame, at no fixed rhythm
+  const drop = Math.sin(t * 17.3) > 0.985 || Math.sin(t * 41.7) > 0.992;
+  const blow = !drop && Math.sin(t * 29.1) > 0.993;
+  return (
+    <>
+      <canvas
+        ref={ref}
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          zIndex: 90,
+          pointerEvents: "none",
+        }}
+      />
+      {drop && <div style={{ position: "absolute", inset: 0, background: "#000", zIndex: 91, pointerEvents: "none" }} />}
+      {blow && <div style={{ position: "absolute", inset: 0, background: "#fff", zIndex: 91, pointerEvents: "none" }} />}
+    </>
+  );
+}
 
 /** One cat of a swarm; it only redraws when its animation frame changes. */
 const CloneCat = memo(function CloneCat({ anim, frame, v }: { anim: CatAnim; frame: number; v: number }) {
@@ -612,6 +701,8 @@ export function Stage({ world, onQuit }: StageProps) {
       )}
 
       {world.flash > 0.02 && <div style={{ position: "absolute", inset: 0, background: "#fff", opacity: Math.min(1, world.flash * 0.9), pointerEvents: "none", zIndex: 70 }} />}
+
+      {world.fx?.k === "static" && <TvSnow t={world.fx.t} />}
 
       {world.fx?.k === "disco" && (() => {
         const f = world.fx!;

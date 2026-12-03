@@ -757,7 +757,7 @@ describe("surprises", () => {
   }
 
   it("every surprise happens, stays sane, and cleans up after itself", () => {
-    for (const kind of ["swarm", "rain", "melt", "giant", "tiny", "glitch", "parade", "bunnies", "void", "flexbunny", "chase", "fireworks", "meteor", "disco", "aquarium", "garden", "lizard", "gift", "thunder", "heartrain", "choir", "bubbles", "butterflies", "fireflies", "snowfall"] as const) {
+    for (const kind of ["swarm", "rain", "melt", "giant", "tiny", "glitch", "parade", "bunnies", "void", "flexbunny", "chase", "fireworks", "meteor", "disco", "aquarium", "garden", "lizard", "gift", "thunder", "heartrain", "choir", "bubbles", "butterflies", "fireflies", "snowfall", "static"] as const) {
       const w = ready(5);
       expect(w.egg(kind)).toBe(true);
       if (kind === "void") {

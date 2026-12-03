@@ -267,7 +267,8 @@ export type EggKind =
   | "fireflies"
   | "snowfall"
   | "xmas"
-  | "raretank";
+  | "raretank"
+  | "static";
 
 /** Background surprises: they run for a while on their own, the cat carries on as usual. */
 export type AmbientKind = "thunder" | "heartrain" | "choir" | "bubbles" | "butterflies";
@@ -286,7 +287,7 @@ export interface Ambient {
 /** A timed screen effect that runs alongside the cat (fireworks, shooting stars, the disco lights). */
 
 export interface Fx {
-  k: "fireworks" | "meteor" | "disco";
+  k: "fireworks" | "meteor" | "disco" | "static";
   t: number;
   dur: number;
   /** next thing to spawn */
@@ -2436,6 +2437,7 @@ export class World {
         // a Christmas tree comes back (with the Santa hats) when it has been put away
         ["xmas", this.hasXmas() ? 0 : 3],
         ["raretank", 2],
+        ["static", 1.2],
       ]);
     switch (k) {
       case "swarm":
@@ -2509,6 +2511,9 @@ export class World {
         break;
       case "raretank":
         this.startRareTank();
+        break;
+      case "static":
+        this.startFx("static");
         break;
     }
     return true;
@@ -2786,8 +2791,12 @@ export class World {
         styles.push(b);
       }
     }
-    this.fx = { k, t: 0, dur: k === "disco" ? 9 : k === "fireworks" ? 9 : 8, next: 0.3, theme: Math.floor(this.rng() * 4), styles, finale: false };
-    if (k === "disco") {
+    this.fx = { k, t: 0, dur: k === "static" ? 20 : k === "disco" ? 9 : k === "fireworks" ? 9 : 8, next: 0.3, theme: Math.floor(this.rng() * 4), styles, finale: false };
+    if (k === "static") {
+      this.setAct("startle", { dur: 1.4 });
+      this.shake = 16;
+      this.puffAboveHead("excl", 1, { life: 0.7 });
+    } else if (k === "disco") {
       const n = 9 + Math.floor(this.rng() * 4);
       const anims: CatAnim[] = ["dance", "dance", "happy", "wave", "bow"];
       for (let i = 0; i < n; i++) {
@@ -2991,6 +3000,8 @@ export class World {
         f.next = 0.35 + this.rng() * 0.8;
         this.meteor(styles[Math.floor(this.rng() * styles.length)], pals[f.theme]);
       }
+    } else if (f.k === "static") {
+      this.shake = Math.max(this.shake, 8);
     } else if (f.k === "disco") {
       // confetti
       if (f.next <= 0 && f.t < f.dur - 1) {
@@ -3003,7 +3014,7 @@ export class World {
       this.fx = null;
       this.fxBursts = [];
       const c = this.cat;
-      if (!c.held && !c.airborne && c.surface === "floor" && c.perch <= 0 && f.k !== "disco") this.hearts(2);
+      if (!c.held && !c.airborne && c.surface === "floor" && c.perch <= 0 && f.k !== "disco" && f.k !== "static") this.hearts(2);
     }
   }
 
