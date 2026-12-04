@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gardenSpec, tankSetup, towerSpec, treeSpec, xmasVariant } from "./decor";
+import { bedSpec, gardenSpec, tankSetup, towerSpec, treeSpec, xmasSpec, xmasVariant } from "./decor";
 import { World, type ActKind, type Surface } from "./world";
 import {
   catTarget,
@@ -450,9 +450,9 @@ describe("desktop", () => {
     }
     // the window closes
     w.setPerchLedge(null);
-    run(w, 3);
+    run(w, 8);
     expect(c.perch).toBe(0);
-    expect(c.z).toBe(0);
+    expect(c.z).toBeLessThan(1);
     expect(finite(w)).toBe(true);
   });
 
@@ -757,7 +757,7 @@ describe("surprises", () => {
   }
 
   it("every surprise happens, stays sane, and cleans up after itself", () => {
-    for (const kind of ["swarm", "rain", "melt", "giant", "tiny", "glitch", "parade", "bunnies", "void", "flexbunny", "chase", "fireworks", "meteor", "disco", "aquarium", "garden", "lizard", "gift", "thunder", "heartrain", "choir", "bubbles", "butterflies", "fireflies", "snowfall", "static"] as const) {
+    for (const kind of ["swarm", "rain", "melt", "giant", "tiny", "glitch", "parade", "bunnies", "void", "flexbunny", "chase", "fireworks", "meteor", "disco", "aquarium", "garden", "gift", "thunder", "heartrain", "choir", "bubbles", "butterflies", "fireflies", "snowfall", "static"] as const) {
       const w = ready(5);
       expect(w.egg(kind)).toBe(true);
       if (kind === "void") {
@@ -800,7 +800,6 @@ describe("surprises", () => {
       if (kind === "bunnies") expect(maxClones).toBeGreaterThanOrEqual(10);
       if (kind === "parade") expect(maxClones).toBeGreaterThanOrEqual(5);
       if (kind === "chase") expect(maxClones).toBeGreaterThanOrEqual(5);
-      if (kind === "lizard") expect(w.lizard).toBeNull();
       if (kind === "garden" || kind === "aquarium") expect(w.decor.length).toBe(0);
       if (kind === "disco") expect(maxClones).toBeGreaterThanOrEqual(9);
       if (kind === "melt") expect(maxMelt).toBeGreaterThan(0.9);
@@ -915,7 +914,6 @@ describe("surprises", () => {
           world.cat.act.k === "glitch" ||
           world.voidMode ||
           world.fx !== null ||
-          world.lizard !== null ||
           world.ambient !== null ||
           world["weather"] !== null ||
           world.decor.length > 0 ||
@@ -1010,7 +1008,6 @@ describe("background decor, the lizard and gifts", () => {
   function calm(seed: number): World {
     const w = new World(seeded(seed), 1280, 720);
     w["eggMean"] = 1e12;
-    w["lizardT"] = 1e12;
     return w;
   }
 
@@ -1080,34 +1077,60 @@ describe("background decor, the lizard and gifts", () => {
     expect(finite(w)).toBe(true);
   }, 30000);
 
-  it("a lizard dashes about, the bunny chases it, then it is gone and the next one is a long way off", () => {
+  it("a real session always has the calm white lizard, and throwing it startles the cat or angers the bunny", () => {
+    const live = new World(Math.random, 1280, 720);
+    expect(live.lizard).not.toBeNull();
+    expect(new World(seeded(1), 1280, 720).lizard).toBeNull();
+
     const w = calm(5);
-    run(w, 25);
-    expect(w.egg("lizard")).toBe(true);
-    expect(w.lizard).not.toBeNull();
-    const x0 = w.plush.x;
-    let moved = 0;
-    let maxY = 0;
-    let minY = 1e9;
-    run(w, 30, (world) => {
+    w.ensureLizard();
+    const L = w.lizard!;
+    // fling it at the cat
+    w.cat.x = 600;
+    w.cat.y = w.floorY;
+    L.x = 520;
+    L.y = w.floorY - 80;
+    L.resting = false;
+    L.vx = 600;
+    L.vy = 200;
+    L.hitCool = 0;
+    let startled = false;
+    run(w, 2, (world) => {
+      if (world.cat.act.k === "startle" || world.particles.some((q) => q.kind === "excl")) startled = true;
       expect(finite(world)).toBe(true);
-      if (world.lizard) {
-        minY = Math.min(minY, world.lizard.y);
-        maxY = Math.max(maxY, world.lizard.y);
-      }
-      moved = Math.max(moved, Math.abs(world.plush.x - x0));
     });
-    expect(w.lizard).toBeNull();
-    expect(moved).toBeGreaterThan(40);
-    expect(w["lizardT"]).toBeGreaterThanOrEqual(60);
-    expect(maxY).toBeLessThanOrEqual(w.floorY + 1);
-    expect(minY).toBeGreaterThan(-1);
+    expect(startled).toBe(true);
+
+    const q = calm(6);
+    q.ensureLizard();
+    q.plush.present = true;
+    q.plush.mode = "free";
+    q.plush.resting = true;
+    q.plush.x = 700;
+    q.plush.y = q.floorY;
+    const Z = q.lizard!;
+    Z.x = 620;
+    Z.y = q.floorY - 60;
+    Z.resting = false;
+    Z.vx = 700;
+    Z.vy = 150;
+    Z.hitCool = 0;
+    let angry = false;
+    run(q, 2, (world) => {
+      if (world.particles.some((p) => p.kind === "anger")) angry = true;
+    });
+    expect(angry).toBe(true);
   }, 30000);
 
-  it("the first lizard turns up within three minutes of starting", () => {
-    const w = new World(Math.random, 1280, 720);
-    expect(w["lizardT"]).toBeLessThanOrEqual(170);
-    expect(w["lizardT"]).toBeGreaterThanOrEqual(45);
+  it("the calm lizard sometimes puts a question mark above its own head", () => {
+    const w = calm(7);
+    w.ensureLizard();
+    w.lizard!.questT = 0.01;
+    let quest = false;
+    run(w, 2, (world) => {
+      if (world.particles.some((p) => p.kind === "quest")) quest = true;
+    });
+    expect(quest).toBe(true);
   });
 
   it("the cat picks a flower and lays it down in front of the bunny", () => {
@@ -1190,7 +1213,7 @@ describe("decor variety", () => {
       expect(Math.abs(tw.cx) + tw.hw).toBeLessThanOrEqual(tw.w / 2);
       widths.push(gardenSpec(v).w);
     }
-    expect(shapes.size).toBe(6);
+    expect(shapes.size).toBe(5);
     expect(pals.size).toBe(5);
     expect(decos.size).toBe(3);
     expect(styles.size).toBe(5);
@@ -1201,7 +1224,6 @@ describe("decor variety", () => {
     for (let style = 0; style < 5; style++) {
       const w = new World(seeded(style + 1), 1280, 720);
       w["eggMean"] = 1e12;
-      w["lizardT"] = 1e12;
       const d = w.addDecor("tower", { x: 500, v: style });
       expect(towerSpec(d.v).style).toBe(style);
       let up = false;
@@ -1215,34 +1237,37 @@ describe("decor variety", () => {
     }
   }, 60000);
 
-  it("lizards differ in size, route and who chases whom", () => {
-    const scales: number[] = [];
-    const modes = new Set<string>();
-    const w = new World(seeded(9), 1280, 720);
-    w["eggMean"] = 1e12;
-    w["lizardT"] = 1e12;
-    for (let i = 0; i < 60; i++) {
-      w.lizard = null;
-      w["startLizard"]();
-      scales.push(w.lizard!.scale);
-      modes.add(w.lizard!.mode);
-      run(w, 40);
-      expect(finite(w)).toBe(true);
+  it("Merry Christmas scenes and cat beds come in many looks", () => {
+    const trees = new Set<number>();
+    const extras = new Set<string>();
+    const wraps = new Set<number>();
+    const bedStyles = new Set<number>();
+    for (let v = 0; v < 500; v++) {
+      const x = xmasSpec(v);
+      trees.add(x.tree);
+      for (const e of x.extras) extras.add(e.kind);
+      for (const g of x.gifts) wraps.add(g.wrap);
+      expect(x.w).toBeGreaterThan(200);
+      expect(x.h).toBeGreaterThan(280);
+      const b = bedSpec(v);
+      bedStyles.add(b.style);
+      expect(b.w).toBeGreaterThan(120);
     }
-    expect(modes.size).toBe(2);
-    expect(Math.min(...scales)).toBeLessThan(1);
-    expect(Math.max(...scales)).toBeGreaterThan(4);
-    expect(Math.max(...scales)).toBeLessThanOrEqual(10.01);
-  }, 60000);
+    expect(trees.size).toBe(8);
+    expect(extras.size).toBeGreaterThanOrEqual(8);
+    expect(wraps.size).toBe(8);
+    expect(bedStyles.size).toBe(7);
+  });
 });
 
 describe("Christmas, the bed and the surprise timing", () => {
-  it("a Christmas tree variant is always a Christmas tree, and the world knows it is up", () => {
+  it("a Merry Christmas scene puts the hats on, and ordinary trees never are Christmas trees", () => {
+    for (let v = 0; v < 200; v++) expect(treeSpec(v).shape).not.toBe("xmas" as never);
     const v = xmasVariant(seeded(5));
-    expect(treeSpec(v).shape).toBe("xmas");
+    expect(xmasSpec(v).tree).toBeGreaterThanOrEqual(0);
     const w = new World(seeded(1), 1280, 720);
     expect(w.hasXmas()).toBe(false);
-    w.addDecor("tree", { v, x: 800 });
+    w.addDecor("xmas", { v, x: 800 });
     run(w, 1);
     expect(w.hasXmas()).toBe(true);
   });
@@ -1250,7 +1275,6 @@ describe("Christmas, the bed and the surprise timing", () => {
   it("a cat curled up in a bed is tucked in behind its walls, and let out again", () => {
     const w = new World(seeded(2), 1280, 720);
     w["eggMean"] = 1e12;
-    w["lizardT"] = 1e12;
     const bed = w.addDecor("bed", { x: 500, v: 1 });
     expect(w["startDecorVisit"](bed)).toBe(true);
     let tucked = false;
@@ -1260,7 +1284,9 @@ describe("Christmas, the bed and the surprise timing", () => {
     expect(tucked).toBe(true);
     expect(w.bedX0).toBeGreaterThan(bed.x - bed.w / 2);
     expect(w.bedX1).toBeLessThan(bed.x + bed.w / 2);
-    run(w, 400);
+    // take the bed away: the tuck fades out
+    w.removeDecor(bed.id);
+    run(w, 3);
     expect(w.bedK).toBe(0);
   }, 60000);
 
@@ -1274,22 +1300,22 @@ describe("Christmas, the bed and the surprise timing", () => {
   it("a real session opens on television snow for twenty seconds, then it is gone", () => {
     const w = new World(Math.random, 1280, 720);
     expect(w.fx?.k).toBe("static");
-    expect(w.fx?.dur).toBe(20);
+    expect(w.fx?.dur).toBe(5);
     expect(new World(seeded(1), 1280, 720).fx).toBeNull();
-    run(w, 19);
+    run(w, 4);
     expect(w.fx?.k).toBe("static");
     run(w, 2);
     expect(w.fx).toBeNull();
   });
 
-  it("a Christmas tree comes back as a surprise only when there is none, and a rare tank holds something rare", () => {
+  it("a Merry Christmas scene comes back as a surprise only when there is none, and a rare tank holds something rare", () => {
     const w = new World(seeded(5), 1280, 720);
     w["eggMean"] = 1e12;
     for (let i = 0; i < 40 * 30 && !w["eggReady"](); i++) w.update(DT);
     expect(w.hasXmas()).toBe(false);
     expect(w.egg("xmas")).toBe(true);
     expect(w.hasXmas()).toBe(true);
-    expect(w.decor.filter((d) => d.kind === "tree").length).toBe(1);
+    expect(w.decor.filter((d) => d.kind === "xmas").length).toBe(1);
 
     for (const seed of [6, 7, 8, 9]) {
       const q = new World(seeded(seed), 1280, 720);

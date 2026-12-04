@@ -257,7 +257,6 @@ export type EggKind =
   | "disco"
   | "aquarium"
   | "garden"
-  | "lizard"
   | "gift"
   | "thunder"
   | "heartrain"
@@ -299,7 +298,7 @@ export interface Fx {
   finale: boolean;
 }
 
-/** A white lizard with red eyes: it dashes about the screen (floor, walls, ceiling) and the bunny gives chase. */
+/** The calm white lizard that lives on the desk: you can pick it up and throw it; it bounces a lot. */
 export interface Lizard {
   x: number;
   y: number;
@@ -308,20 +307,22 @@ export interface Lizard {
   /** leg / tail animation clock (s) */
   t: number;
   scale: number;
-  pts: { x: number; y: number; rot: number; flip: 1 | -1 }[];
-  seg: number;
-  /** how far along the current segment (px) */
-  along: number;
-  pause: number;
-  /** 1 while dashing, 0 while frozen (it freezes in place every so often) */
+  vx: number;
+  vy: number;
+  vrot: number;
+  /** sitting still on the floor */
+  resting: boolean;
+  /** being dragged by the pointer */
+  held: boolean;
+  /** 1 while moving / airborne, 0 while calm (drives the leg animation) */
   moving: number;
-  /** "flee": the bunny runs after the lizard; "chase": the lizard runs after the bunny */
-  mode: "flee" | "chase";
-  /** run speed (px/s) */
-  speed: number;
-  /** chase mode: how long it keeps after the bunny, and whether it is on its way out of the screen */
-  dur: number;
-  exit: boolean;
+  /** seconds until the next calm "?" above its head */
+  questT: number;
+  /** seconds before another hit can startle the pets */
+  hitCool: number;
+  /** seconds until it wanders a little further along the floor */
+  wanderT: number;
+  walkTo: number | null;
 }
 
 /** The top edge of a window, in stage px. */
@@ -490,10 +491,14 @@ export class World {
   /** the running fireworks / shooting stars / disco, if any */
   fx: Fx | null = null;
   private fxBursts: { at: number; x: number; y: number; style: number; cols: FwC[] }[] = [];
-  /** the lizard that sometimes dashes across the screen */
+  /** the white lizard that always lives on the desk */
   lizard: Lizard | null = null;
-  /** first one within three minutes of starting, then about every twenty */
-  private lizardT = 1e12;
+  private lizardSamples: { t: number; x: number; y: number }[] = [];
+  /** the blanket the bunny has curled up under (hides its lower half a little), and how far that has taken hold */
+  private inBlanket = -1;
+  blanketK = 0;
+  blanketX0 = 0;
+  blanketX1 = 0;
   /** background things (tank, cat bed, trees...), behind the pets */
   decor: Decor[] = [];
   /** the user changed the permanent decor (to save it) */
@@ -582,9 +587,9 @@ export class World {
     this.rng = rng;
     this.w = w;
     this.h = h;
-    // the first lizard shows up within three minutes of starting (seeded test worlds never get one unasked)
-    this.lizardT = rng === Math.random ? 45 + Math.random() * 125 : 1e12;
     this.firstEggT = rng === Math.random ? 40 + Math.random() * 250 : 1e12;
+    // a real session always has the calm white lizard on the desk (seeded test worlds leave it off until asked)
+    if (rng === Math.random) this.ensureLizard();
     const x = w * 0.35;
     this.cat = {
       x,
@@ -2392,7 +2397,6 @@ export class World {
       this.sizeT <= 0 &&
       this.clones.length === 0 &&
       !this.fx &&
-      !this.lizard &&
       !this.gift &&
       c.act.k !== "sleep" &&
       c.act.k !== "melt" &&
@@ -2428,7 +2432,6 @@ export class World {
         ["disco", 1.4],
         ["aquarium", 1.5],
         ["garden", 1.5],
-        ["lizard", 0.8],
         ["gift", this.plushAvailable() ? 1.4 : 0],
         ["thunder", 1.2],
         ["heartrain", 1.2],
@@ -2474,9 +2477,6 @@ export class World {
         break;
       case "garden":
         this.startGarden();
-        break;
-      case "lizard":
-        this.startLizard();
         break;
       case "gift":
         if (!this.startGift()) this.startGarden();
@@ -2794,7 +2794,7 @@ export class World {
         styles.push(b);
       }
     }
-    this.fx = { k, t: 0, dur: k === "static" ? 20 : k === "disco" ? 9 : k === "fireworks" ? 9 : 8, next: 0.3, theme: Math.floor(this.rng() * 4), styles, finale: false };
+    this.fx = { k, t: 0, dur: k === "static" ? 5 : k === "disco" ? 9 : k === "fireworks" ? 9 : 8, next: 0.3, theme: Math.floor(this.rng() * 4), styles, finale: false };
     if (k === "static") {
       this.setAct("startle", { dur: 1.4 });
       this.shake = 16;
@@ -3022,9 +3022,9 @@ export class World {
   }
 
   /* -------------------------------------------------------------- decor */
-  /** Is there a Christmas tree up (everyone puts on a Santa hat)? */
+  /** Is there a Merry Christmas scene up (everyone puts on a Santa hat)? */
   hasXmas(): boolean {
-    return this.decor.some((d) => d.kind === "tree" && !d.carried && this.time >= d.born && treeSpec(d.v).shape === "xmas");
+    return this.decor.some((d) => d.kind === "xmas" && !d.carried && this.time >= d.born);
   }
 
   /** Has the user put one of these in the background? */
@@ -3065,16 +3065,29 @@ export class World {
     if (!d.temp) this.onDecorChange?.();
   }
 
-  /** The menu's switch: put one in, or take them all out again. */
+  /** The menu's switch: put one in, or take them all out again. Turning Merry Christmas back on always picks a fresh scene. */
   toggleDecor(kind: DecorKind): void {
     if (this.hasDecor(kind)) {
       for (const d of this.decor.filter((x) => x.kind === kind && !x.temp)) this.removeDecor(d.id);
+      if (kind === "xmas" && this.weather?.kind === "snow") this.weather = null;
     } else {
       // somewhere away from the cat
       let x = this.rng() * this.w;
       for (let i = 0; i < 6 && Math.abs(x - this.cat.x) < 260; i++) x = this.rng() * this.w;
-      this.addDecor(kind, { x });
+      const v = kind === "xmas" ? xmasVariant(this.rng) : undefined;
+      this.addDecor(kind, { x, v });
+      // Merry Christmas always brings a little snowfall with the hats
+      if (kind === "xmas") this.weather = { kind: "snow", until: this.time + 45 + this.rng() * 40 };
     }
+  }
+
+  /** Pick a fresh Merry Christmas scene (hats stay on). Used when the user wants another look without turning it off. */
+  rerollXmas(): void {
+    const old = this.decor.find((d) => d.kind === "xmas" && !d.temp);
+    const x = old?.x ?? this.w * (0.55 + this.rng() * 0.3);
+    if (old) this.removeDecor(old.id);
+    this.addDecor("xmas", { x, v: xmasVariant(this.rng) });
+    this.weather = { kind: "snow", until: this.time + 40 + this.rng() * 35 };
   }
 
   /** Dragging a piece of decor along the floor. */
@@ -3100,8 +3113,15 @@ export class World {
   importDecor(list: { kind: DecorKind; x: number; v: number }[]): void {
     this.decor = this.decor.filter((d) => d.temp);
     for (const e of list) {
-      if (!["tank", "bed", "tree", "tower", "garden"].includes(e.kind)) continue;
-      this.addDecor(e.kind, { x: e.x * this.w, v: e.v });
+      // old saves kept Christmas as a tree with an "xmas" shape — turn those into the Merry Christmas scene
+      let kind = e.kind;
+      let v = e.v;
+      if (kind === "tree" && (e as { shape?: string }).shape === "xmas") {
+        kind = "xmas";
+        v = xmasVariant(this.rng);
+      }
+      if (!["tank", "bed", "tree", "tower", "garden", "xmas", "blanket"].includes(kind)) continue;
+      this.addDecor(kind, { x: e.x * this.w, v });
     }
   }
 
@@ -3158,7 +3178,10 @@ export class World {
         case "bed":
           return sleepy ? 6 : 1.2;
         case "tree":
+        case "xmas":
           return sleepy ? 5 : 1.2;
+        case "blanket":
+          return 0;
         default:
           return 0;
       }
@@ -3168,7 +3191,7 @@ export class World {
     if (d.kind === "tower") return this.startTowerPerch(d);
     let tx = d.x;
     if (d.kind === "tank") tx = d.x + (c.x < d.x ? -1 : 1) * (d.w / 2 + 55);
-    else if (d.kind === "tree") tx = d.x + (this.rng() - 0.5) * 70;
+    else if (d.kind === "tree" || d.kind === "xmas") tx = d.x + (this.rng() - 0.5) * 70;
     else if (d.kind === "garden") tx = d.x + (this.rng() - 0.5) * d.w * 0.6;
     tx = clamp(tx, 40, this.w - 40);
     this.face(tx - c.x);
@@ -3198,6 +3221,7 @@ export class World {
         this.setAct("yawn", { dur: 2.2, then: "bednap" });
         break;
       case "tree":
+      case "xmas":
         this.setAct("yawn", { dur: 2.2, then: this.rng() < 0.6 ? "sleepnow" : "loaf" });
         break;
       case "garden":
@@ -3259,7 +3283,7 @@ export class World {
     if (!this.startDecorVisit(d)) this.setAct("alert", { dur: 1.6 });
   }
 
-  /** A Christmas tree is put up (if there is none yet): the cat and the bunny put on Santa hats and the cat goes to look. */
+  /** A Merry Christmas scene appears (if there is none yet): hats on, a little snow, and the cat goes to look. */
   private startXmas(): void {
     const c = this.cat;
     if (this.hasXmas()) {
@@ -3268,7 +3292,8 @@ export class World {
     }
     let x = this.rng() * this.w;
     for (let i = 0; i < 8 && Math.abs(x - c.x) < 320; i++) x = this.rng() * this.w;
-    const d = this.addDecor("tree", { x, v: xmasVariant(this.rng) });
+    const d = this.addDecor("xmas", { x, v: xmasVariant(this.rng) });
+    this.weather = { kind: "snow", until: this.time + 50 + this.rng() * 40 };
     this.poof(d.x, this.floorY - d.h / 2);
     if (!this.startDecorVisit(d)) this.setAct("alert", { dur: 1.6 });
   }
@@ -3361,6 +3386,18 @@ export class World {
       }
     }
     this.bedK = clamp(this.bedK + (this.inBed >= 0 ? 3 : -4) * dt, 0, 1);
+    // bunny tucked under a little blanket
+    if (this.inBlanket >= 0) {
+      const bl = this.decor.find((x) => x.id === this.inBlanket);
+      const p = this.plush;
+      const away = !bl || !p.present || p.mode !== "free" || (!p.resting && p.over?.anim !== "sleep") || Math.abs(p.x - bl.x) > bl.w * 0.45;
+      if (away) this.inBlanket = -1;
+      else {
+        this.blanketX0 = bl.x - bl.w / 2 + 10;
+        this.blanketX1 = bl.x + bl.w / 2 - 10;
+      }
+    }
+    this.blanketK = clamp(this.blanketK + (this.inBlanket >= 0 ? 3 : -4) * dt, 0, 1);
     const g = this.gift;
     if (g) {
       if (c.held || c.airborne || c.surface !== "floor" || this.time - this.giftSince > 45 || !this.decor.includes(g)) this.dropGift();
@@ -3407,7 +3444,7 @@ export class World {
         if (d.kind === "tree") {
           // pink trees shed petals, red ones drop autumn leaves, gold ones a few; green ones now and then
           const sp = treeSpec(d.v);
-          const rate = sp.shape === "xmas" || sp.shape === "pine" ? 0 : sp.pal === 3 ? 1 : sp.pal === 2 ? 0.8 : sp.pal === 4 ? 0.6 : 0.2;
+          const rate = sp.shape === "pine" ? 0 : sp.pal === 3 ? 1 : sp.pal === 2 ? 0.8 : sp.pal === 4 ? 0.6 : 0.2;
           if (this.rng() < rate) {
             const crownY = d.y - d.h * (sp.shape === "wide" ? 0.62 : 0.7);
             this.spawn(sp.pal === 2 ? "petal" : "leaf", { x: d.x + (this.rng() - 0.5) * d.w * 0.7, y: crownY + (this.rng() - 0.2) * d.h * 0.2 }, { vx: (this.rng() - 0.5) * 20, vy: 22 + this.rng() * 14, sw: 14, life: 5, size: 0.8 });
@@ -3420,188 +3457,179 @@ export class World {
   }
 
   /* -------------------------------------------------------------- lizard */
-  /** A white lizard with red eyes (any size, up to ten times the usual) dashes about the screen; sometimes the bunny chases it, sometimes it chases the bunny. */
-  private startLizard(): void {
-    const w = this.w;
-    const fy = this.floorY;
-    const right = this.rng() < 0.5;
-    const r = this.rng();
-    // mostly small to middling, now and then enormous
-    const scale = r < 0.5 ? 0.45 + this.rng() * 0.8 : r < 0.82 ? 1.25 + this.rng() * 1.75 : 3 * Math.pow(10 / 3, this.rng());
-    const speed = 470 * clamp(Math.sqrt(scale), 0.85, 3.5);
-    const M = 200 * scale;
-    const mode: Lizard["mode"] = this.rng() < 0.5 ? "flee" : "chase";
-    const pts: Lizard["pts"] = [];
-    let free = false;
-    if (mode === "flee") {
-      const kind = this.pick<string>([["floor", 0.3], ["edge", scale <= 2.5 ? 0.25 : 0], ["free", 0.45]]);
-      // built heading right, then mirrored if it is to run the other way
-      pts.push({ x: -M, y: fy, rot: 0, flip: 1 });
-      if (kind === "edge") {
-        pts.push({ x: w - 10, y: fy, rot: 0, flip: 1 });
-        pts.push({ x: w - 10, y: 16, rot: -90, flip: 1 });
-        pts.push({ x: 10, y: 16, rot: 180, flip: 1 });
-        pts.push({ x: 10, y: fy, rot: 90, flip: 1 });
-        pts.push({ x: w + M, y: fy, rot: 0, flip: 1 });
-      } else if (kind === "free") {
-        // straight across the middle of the screen, all over the place
-        free = true;
-        const n = 2 + Math.floor(this.rng() * 3);
-        const top = Math.max(60, this.h * 0.18);
-        for (let i = 0; i < n; i++) {
-          const x = w * (0.08 + 0.84 * ((i + this.rng() * 0.8) / n));
-          const y = this.rng() < 0.25 ? fy : top + this.rng() * (fy - top);
-          pts.push({ x, y, rot: 0, flip: 1 });
-        }
-        pts.push({ x: w + M, y: this.rng() < 0.4 ? fy : top + this.rng() * (fy - top), rot: 0, flip: 1 });
-      } else {
-        const x1 = w * (0.35 + this.rng() * 0.3);
-        const back = 90 + this.rng() * 220;
-        pts.push({ x: x1, y: fy, rot: 0, flip: 1 });
-        pts.push({ x: x1 - back, y: fy, rot: 0, flip: -1 });
-        pts.push({ x: clamp(x1 + 200 + this.rng() * 400, 0, w - 60), y: fy, rot: 0, flip: 1 });
-        pts.push({ x: w + M, y: fy, rot: 0, flip: 1 });
-      }
-    } else {
-      pts.push({ x: -M, y: fy, rot: 0, flip: 1 }, { x: w + M, y: fy, rot: 0, flip: 1 });
-    }
-    const route = right ? pts : pts.map((p) => ({ x: w - p.x, y: p.y, rot: -p.rot, flip: (-p.flip) as 1 | -1 }));
-    if (free) {
-      // face wherever it is going (never upside down)
-      for (let i = 1; i < route.length; i++) {
-        const a = route[i - 1];
-        const b = route[i];
-        const th = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
-        if (Math.cos((th * Math.PI) / 180) >= 0) {
-          b.rot = th;
-          b.flip = 1;
-        } else {
-          b.rot = th > 0 ? th - 180 : th + 180;
-          b.flip = -1;
-        }
-      }
-      route[0].rot = route[1].rot;
-      route[0].flip = route[1].flip;
-    }
-    const first = route[0];
+  /** Put the calm white lizard on the desk (always there in a real session). */
+  ensureLizard(): void {
+    if (this.lizard) return;
+    // sit out in the open near the pets, big enough to spot and grab
+    const x = clamp(this.w * (0.38 + this.rng() * 0.24), 120, this.w - 120);
     this.lizard = {
-      x: first.x,
-      y: first.y,
-      rot: first.rot,
-      flip: first.flip,
+      x,
+      y: this.floorY,
+      rot: 0,
+      flip: this.rng() < 0.5 ? 1 : -1,
       t: 0,
-      scale,
-      pts: route,
-      seg: 0,
-      along: 0,
-      pause: mode === "chase" ? 0.1 : 0.4,
+      scale: 1.35 + this.rng() * 0.35,
+      vx: 0,
+      vy: 0,
+      vrot: 0,
+      resting: true,
+      held: false,
       moving: 0,
-      mode,
-      speed: mode === "chase" ? speed * 0.62 : speed,
-      dur: 7 + this.rng() * 5,
-      exit: false,
+      questT: 6 + this.rng() * 14,
+      hitCool: 0,
+      wanderT: 5 + this.rng() * 12,
+      walkTo: null,
     };
-    // coming from the left: the bunny starts away from it
-    if (mode === "chase") this.lizard.flip = right ? 1 : -1;
-    if (this.canSettle()) {
-      this.face(right ? -1 : 1);
-      this.setAct("alert", { dur: 2 });
-      this.puffAboveHead("excl", 1, { life: 0.9 });
-    }
   }
 
-  private endLizard(): void {
-    this.lizard = null;
-    this.plush.walkTo = null;
-    // about every three minutes on average, never less than one
-    this.lizardT = 60 + -Math.log(1 - this.rng()) * 120;
-    const c = this.cat;
-    if (!c.held && !c.airborne && c.surface === "floor" && c.perch <= 0 && ["sit", "lie", "loaf", "look", "alert", "tilt"].includes(c.act.k)) {
-      this.puffAboveHead("quest", 1, { life: 1.2 });
-      this.setAct("tilt", { dur: 1.8 });
-    }
+  /** Hit-box of the lizard (for grabbing and the Tauri click-through mask). */
+  lizardBox(): { x0: number; y0: number; x1: number; y1: number } | null {
+    const L = this.lizard;
+    if (!L) return null;
+    const s = 1.7 * L.scale;
+    const hw = 55 * s;
+    const hh = 28 * s;
+    return { x0: L.x - hw, y0: L.y - hh * 1.6, x1: L.x + hw, y1: L.y + 6 };
+  }
+
+  grabLizard(px: number, py: number): void {
+    const L = this.lizard;
+    if (!L || L.held) return;
+    L.held = true;
+    L.resting = false;
+    L.vx = L.vy = L.vrot = 0;
+    L.rot = 0;
+    L.walkTo = null;
+    this.lizardSamples = [];
+    this.moveLizard(px, py);
+  }
+
+  moveLizard(px: number, py: number): void {
+    const L = this.lizard;
+    if (!L?.held) return;
+    L.x = px;
+    L.y = py + 18;
+    this.lizardSamples.push({ t: this.time, x: px, y: py });
+    if (this.lizardSamples.length > 8) this.lizardSamples.shift();
+  }
+
+  releaseLizard(): void {
+    const L = this.lizard;
+    if (!L?.held) return;
+    const v = this.velocity(this.lizardSamples);
+    L.held = false;
+    L.resting = false;
+    // springy throws: higher launch speed than the bunny
+    L.vx = clamp(v.x * 1.15, -2600, 2600);
+    L.vy = clamp(v.y * 1.15, -2600, 2600);
+    L.vrot = clamp(v.x * 0.55, -900, 900);
   }
 
   private updateLizard(dt: number): void {
+    // always keep the white lizard on the desk — quiet mode does not hide it
+    if (!this.lizard) {
+      this.ensureLizard();
+      return;
+    }
     const L = this.lizard;
     const c = this.cat;
-    if (!L) {
-      if (this.restrictFlag) return;
-      this.lizardT -= dt;
-      if (this.lizardT <= 0) {
-        if (this.eggReady() && this.plushAvailable()) this.startLizard();
-        else this.lizardT = 8;
+    const p = this.plush;
+    L.t += dt;
+    L.hitCool = Math.max(0, L.hitCool - dt);
+    L.questT -= dt;
+
+    if (L.held) {
+      L.moving = 0.4;
+      L.rot = 0;
+      return;
+    }
+
+    if (!L.resting) {
+      L.vy += G_PLUSH * 0.92 * dt;
+      L.x += L.vx * dt;
+      L.y += L.vy * dt;
+      L.rot += L.vrot * dt;
+      L.moving = Math.min(1, Math.hypot(L.vx, L.vy) / 400);
+      const margin = 40;
+      // very bouncy off the walls and the floor
+      if (L.x < margin || L.x > this.w - margin) {
+        const side = L.x < margin ? 1 : -1;
+        L.x = side > 0 ? margin : this.w - margin;
+        L.vx = -L.vx * 0.92;
+        L.vrot += -side * Math.min(800, Math.abs(L.vx) * 0.35);
+        L.flip = (L.vx >= 0 ? 1 : -1) as 1 | -1;
+      }
+      if (L.y < 80) {
+        L.y = 80;
+        L.vy = Math.abs(L.vy) * 0.7;
+      }
+      if (L.y >= this.floorY) {
+        L.y = this.floorY;
+        if (Math.abs(L.vy) > 180) {
+          L.vy = -L.vy * 0.88;
+          L.vx *= 0.92;
+          L.vrot *= 0.75;
+        } else {
+          L.vy = 0;
+          L.vx *= 1 - Math.min(1, 5 * dt);
+          L.vrot *= 1 - Math.min(1, 7 * dt);
+          if (Math.abs(L.vx) < 18 && Math.abs(L.vrot) < 40) {
+            L.vx = 0;
+            L.vrot = 0;
+            L.resting = true;
+            L.rot = 0;
+            L.moving = 0;
+          }
+        }
+      }
+      // flung into a pet: glyphs only (no words) — cat arches its back, bunny shows an anger vein
+      if (L.hitCool <= 0 && Math.hypot(L.vx, L.vy) > 280) {
+        if (!c.held && c.surface === "floor" && Math.hypot(L.x - c.x, L.y - (c.y - c.z)) < 70 + 30 * L.scale) {
+          L.hitCool = 1.4;
+          L.vx *= -0.55;
+          this.puffAboveHead("excl", 1, { life: 0.9 });
+          if (this.canSettle() || ["sit", "lie", "loaf", "look", "alert", "tilt", "sleep", "yawn", "purr"].includes(c.act.k)) {
+            this.setAct("startle", { dur: 0.9 });
+          }
+        } else if (p.present && p.mode === "free" && Math.hypot(L.x - p.x, L.y - p.y) < 55 + 25 * L.scale) {
+          L.hitCool = 1.4;
+          L.vx *= -0.55;
+          this.spawn("anger", { x: p.x + 8, y: p.y - 95 * U }, { vx: 10, vy: -36, life: 1.5, size: 1.1 });
+          if (p.resting && !p.over) p.over = { anim: "look", t: 0, dur: 1.6 };
+        }
       }
       return;
     }
-    const p = this.plush;
-    const M = 200 * L.scale;
-    L.t += dt;
-    if (L.mode === "chase") {
-      // the lizard runs after the bunny (which runs for its life), then gives up and leaves the way it came
-      L.moving = Math.min(1, L.moving + dt * 8);
-      L.rot = 0;
-      const fy = this.floorY;
-      L.y = fy;
-      if (!L.exit && (L.t > L.dur || !p.present || p.mode !== "free")) L.exit = true;
-      let dir: number;
-      if (L.exit) dir = L.x < this.w / 2 ? -1 : 1;
-      else dir = p.x >= L.x ? 1 : -1;
-      // catching up speeds it, a bunny that is far ahead is run down slowly
-      L.x += dir * L.speed * dt;
-      L.flip = dir as 1 | -1;
-      if (L.exit) {
-        if (L.x < -M * 1.2 || L.x > this.w + M * 1.2) {
-          this.endLizard();
-          return;
-        }
-      } else if (p.present && p.mode === "free" && p.resting && !p.over && p.pendingHop < 0) {
-        // away from the lizard; cornered, it dashes back past it
-        let away = p.x >= L.x ? this.w - 70 : 70;
-        if (p.x > this.w - 110 && p.x >= L.x) away = 70;
-        else if (p.x < 110 && p.x < L.x) away = this.w - 70;
-        p.walkTo = away;
-      }
-    } else {
-      if (L.pause > 0) {
-        L.pause -= dt;
-        L.moving = Math.max(0, L.moving - dt * 8);
-      } else {
-        L.moving = Math.min(1, L.moving + dt * 8);
-        const a = L.pts[L.seg];
-        const b = L.pts[L.seg + 1];
-        const len = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
-        L.along += L.speed * dt;
-        const f = Math.min(1, L.along / len);
-        L.x = a.x + (b.x - a.x) * f;
-        L.y = a.y + (b.y - a.y) * f;
-        if (b.flip !== L.flip) {
-          L.rot = b.rot;
-          L.flip = b.flip;
-        } else {
-          // turns a corner smoothly
-          let d = b.rot - L.rot;
-          while (d > 180) d -= 360;
-          while (d < -180) d += 360;
-          L.rot += d * Math.min(1, dt * 12);
-        }
-        if (L.along >= len) {
-          L.seg++;
-          L.along = 0;
-          if (L.seg >= L.pts.length - 1) {
-            this.endLizard();
-            return;
-          }
-        } else if (L.along > 80 && L.x > 140 && L.x < this.w - 140 && this.rng() < dt * 0.6) {
-          // it freezes for a moment, as lizards do
-          L.pause = 0.35 + this.rng() * 0.7;
-        }
-      }
-      // the bunny gives chase, wherever on the screen the lizard is
-      if (L.x > 20 && L.x < this.w - 20 && p.present && p.mode === "free" && p.resting && !p.over && p.pendingHop < 0) p.walkTo = clamp(L.x, 60, this.w - 60);
+
+    // calm on the floor: now and then a "?" of its own, and a short wander
+    L.moving = L.walkTo !== null ? 0.55 : Math.max(0, L.moving - dt * 3);
+    if (L.questT <= 0) {
+      L.questT = 14 + this.rng() * 28;
+      this.spawn("quest", { x: L.x + 6, y: L.y - 42 * L.scale }, { vx: 4, vy: -22, life: 1.4, size: 0.85 });
     }
-    // and the cat keeps an eye on it
-    if (Math.floor(L.t * 2) !== Math.floor((L.t - dt) * 2) && this.canSettle() && Math.abs(L.x - c.x) > 80 && L.x > 0 && L.x < this.w) this.face(L.x - c.x);
+    if (L.walkTo !== null) {
+      const d = L.walkTo - L.x;
+      if (Math.abs(d) < 3) {
+        L.walkTo = null;
+        L.wanderT = 10 + this.rng() * 22;
+        L.moving = 0;
+      } else {
+        const step = Math.sign(d) * Math.min(Math.abs(d), 28 * dt);
+        L.x += step;
+        L.flip = (step >= 0 ? 1 : -1) as 1 | -1;
+        L.rot = 0;
+      }
+      return;
+    }
+    L.wanderT -= dt;
+    if (L.wanderT > 0) return;
+    L.wanderT = 8;
+    if (this.rng() < 0.55) {
+      const dir = this.rng() < 0.5 ? -1 : 1;
+      L.walkTo = clamp(L.x + dir * (40 + this.rng() * 120), 50, this.w - 50);
+    } else {
+      L.wanderT = 6 + this.rng() * 16;
+    }
   }
 
   /**
@@ -5441,17 +5469,35 @@ export class World {
     if (p.walkTo !== null) {
       const d = p.walkTo - p.x;
       if (!free || busy || Math.abs(d) < 2) {
+        // arrived at a blanket: curl up underneath it
+        const bl = this.decor.find((d) => d.kind === "blanket" && !d.carried && Math.abs(d.x - p.x) < d.w * 0.4);
+        if (bl && free && !busy) {
+          this.inBlanket = bl.id;
+          this.blanketX0 = bl.x - bl.w / 2 + 10;
+          this.blanketX1 = bl.x + bl.w / 2 - 10;
+          p.over = { anim: "sleep", t: 0, dur: 12 + this.rng() * 10 };
+          p.x = bl.x + (this.rng() - 0.5) * 20;
+        }
         p.walkTo = null;
         this.plushWanderT = 30 + this.rng() * 50;
         return;
       }
-      p.x += Math.sign(d) * Math.min(Math.abs(d), (this.lizard ? 190 : 34) * dt);
+      p.x += Math.sign(d) * Math.min(Math.abs(d), 34 * dt);
       return;
     }
     this.plushWanderT -= dt;
     if (this.plushWanderT > 0) return;
     this.plushWanderT = 8;
-    if (!free || busy || this.restrictFlag || this.dayPart() === "night" || c.act.k === "sleep") return;
+    if (!free || busy || this.restrictFlag) return;
+    // sometimes pad over to a blanket and sleep under it
+    const blankets = this.decor.filter((d) => d.kind === "blanket" && !d.carried && this.time >= d.born);
+    if (blankets.length && this.rng() < 0.28) {
+      const bl = blankets[Math.floor(this.rng() * blankets.length)];
+      p.walkTo = clamp(bl.x, 60, this.w - 60);
+      this.plushWanderT = 40;
+      return;
+    }
+    if (this.dayPart() === "night" || c.act.k === "sleep") return;
     const dir = this.rng() < 0.5 ? -1 : 1;
     p.walkTo = clamp(p.x + dir * (60 + this.rng() * 180), 60, this.w - 60);
   }

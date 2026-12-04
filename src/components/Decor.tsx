@@ -1,24 +1,12 @@
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
-import { decorSize, tankSetup, tinyRng, towerSpec, treeSpec, type DecorKind } from "../core/decor";
+import { bedSpec, blanketSpec, decorSize, tankSetup, tinyRng, towerSpec, treeSpec, type DecorKind } from "../core/decor";
 import { rigPerPx } from "../core/draw";
 import { PixelSurface, PX, type Part } from "../core/pixel";
 import { U } from "../core/world";
+import { ell, mix, part, poly, type Ctx } from "./artkit";
+import { drawXmasScene } from "./XmasArt";
 
 const K = rigPerPx(U);
-type Ctx = CanvasRenderingContext2D;
-
-const ell = (c: Ctx, x: number, y: number, rx: number, ry: number, rot = 0) => {
-  c.beginPath();
-  c.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), rot, 0, Math.PI * 2);
-  c.fill();
-};
-const poly = (c: Ctx, pts: [number, number][]) => {
-  c.beginPath();
-  pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-  c.closePath();
-  c.fill();
-};
-const part = (color: string, draw: (c: Ctx) => void): Part => ({ color, draw });
 
 /* ---------------------------------------------------------------- canvas */
 /** A pixel canvas sitting on a bottom-centre origin that only redraws when `dep` changes. */
@@ -365,14 +353,202 @@ const BED_TONES: [string, string, string][] = [
   ["#c9a4e8", "#9a74c0", "#a8e8e0"],
 ];
 
+function bedPattern(c: Ctx, style: number, pattern: number, dark: string, rx: number, cy: number, ry: number, h: number): void {
+  if (pattern === 0) return;
+  c.fillStyle = dark;
+  if (pattern === 1) {
+    for (let y = cy + ry + 6; y < -4; y += 10) c.fillRect(-rx + 8, y, rx * 2 - 16, 3);
+  } else if (pattern === 2) {
+    for (let i = 0; i < 6; i++) {
+      const px = -rx * 0.55 + (i % 3) * rx * 0.55;
+      const py = cy + 10 + Math.floor(i / 3) * 16;
+      ell(c, px, py, 4, 3);
+      ell(c, px - 6, py + 4, 2.5, 2);
+      ell(c, px + 6, py + 4, 2.5, 2);
+      ell(c, px - 4, py + 9, 2, 1.6);
+      ell(c, px + 4, py + 9, 2, 1.6);
+    }
+  } else {
+    for (let yy = cy + 8; yy < -8; yy += 14) for (let xx = -rx + 16; xx < rx - 10; xx += 14) ell(c, xx, yy, 2.4, 2.4);
+  }
+  void style;
+  void h;
+}
+
 function drawBed(s: PixelSurface, w: number, h: number, v: number, front: boolean): void {
-  const [main, dark, cushion] = BED_TONES[Math.floor(v / 3) % 4];
-  // a round tub: the opening's rim is an ellipse at height cy
-  const cy = -h * 0.62;
-  const ry = h * 0.2;
+  const sp = bedSpec(v);
+  const [main, dark, cushion] = BED_TONES[sp.tone];
+  const cy = -h * (sp.style === 1 || sp.style === 3 ? 0.48 : 0.62);
+  const ry = h * (sp.style === 1 ? 0.14 : 0.2);
   const rx = w / 2;
+
+  if (sp.style === 2) {
+    // cardboard box
+    if (!front) {
+      s.sprite(
+        [
+          part("#c4a06a", (c) => c.fillRect(-rx, -h, w, h)),
+          part("#3a2a42", (c) => c.fillRect(-rx + 6, -h + 6, w - 12, h * 0.55)),
+          part(cushion, (c) => ell(c, 0, -h * 0.35, rx - 18, 10)),
+        ],
+        "#6a4a2a",
+      );
+      return;
+    }
+    s.sprite(
+      [
+        part("#d9b07a", (c) => {
+          c.fillRect(-rx, -h * 0.4, w, h * 0.4);
+          // open flaps
+          poly(c, [[-rx, -h * 0.4], [-rx - 10, -h * 0.7], [-rx + 20, -h * 0.4]]);
+          poly(c, [[rx, -h * 0.4], [rx + 10, -h * 0.7], [rx - 20, -h * 0.4]]);
+        }),
+      ],
+      "#6a4a2a",
+    );
+    s.fill((c) => {
+      c.fillRect(-rx + 4, -h * 0.22, w - 8, 3);
+      c.fillRect(-4, -h * 0.4, 3, h * 0.4);
+    }, "#a08050");
+    return;
+  }
+
+  if (sp.style === 3) {
+    // donut cushion
+    if (!front) {
+      s.sprite(
+        [
+          part(main, (c) => ell(c, 0, -h * 0.45, rx, h * 0.45)),
+          part("#3a2a42", (c) => ell(c, 0, -h * 0.42, rx * 0.45, h * 0.22)),
+          part(cushion, (c) => ell(c, 0, -h * 0.4, rx * 0.38, h * 0.16)),
+        ],
+        dark,
+      );
+      return;
+    }
+    s.sprite([part(main, (c) => {
+      c.beginPath();
+      c.ellipse(0, -h * 0.45, rx, h * 0.45, 0, 0.05 * Math.PI, 0.95 * Math.PI);
+      c.ellipse(0, -h * 0.42, rx * 0.45, h * 0.22, 0, 0.95 * Math.PI, 0.05 * Math.PI, true);
+      c.closePath();
+      c.fill();
+    })], dark);
+    return;
+  }
+
+  if (sp.style === 4) {
+    // mug / cup bed
+    if (!front) {
+      s.sprite(
+        [
+          part(main, (c) => {
+            c.beginPath();
+            c.moveTo(-rx + 8, -h);
+            c.lineTo(rx - 8, -h);
+            c.lineTo(rx, -4);
+            c.lineTo(-rx, -4);
+            c.closePath();
+            c.fill();
+          }),
+          part("#3a2a42", (c) => ell(c, 0, -h + 10, rx - 14, 8)),
+          part(cushion, (c) => ell(c, 0, -h + 14, rx - 22, 6)),
+        ],
+        dark,
+      );
+      return;
+    }
+    s.sprite(
+      [
+        part(main, (c) => {
+          c.beginPath();
+          c.moveTo(-rx, -h * 0.55);
+          c.lineTo(rx, -h * 0.55);
+          c.lineTo(rx - 6, -2);
+          c.lineTo(-rx + 6, -2);
+          c.closePath();
+          c.fill();
+          // handle
+          c.lineWidth = 8;
+          c.strokeStyle = "#000";
+          c.beginPath();
+          c.arc(rx + 2, -h * 0.35, 16, -0.7, 0.7);
+          c.stroke();
+        }),
+      ],
+      dark,
+    );
+    return;
+  }
+
+  if (sp.style === 5) {
+    // cat-head shaped
+    if (!front) {
+      s.sprite(
+        [
+          part(main, (c) => {
+            ell(c, 0, -h * 0.45, rx, h * 0.42);
+            poly(c, [[-rx * 0.7, -h * 0.7], [-rx * 0.95, -h], [-rx * 0.35, -h * 0.75]]);
+            poly(c, [[rx * 0.7, -h * 0.7], [rx * 0.95, -h], [rx * 0.35, -h * 0.75]]);
+          }),
+          part("#3a2a42", (c) => ell(c, 0, -h * 0.4, rx * 0.55, h * 0.22)),
+          part(cushion, (c) => ell(c, 0, -h * 0.38, rx * 0.42, h * 0.14)),
+        ],
+        dark,
+      );
+      return;
+    }
+    s.sprite(
+      [
+        part(main, (c) => {
+          c.beginPath();
+          c.ellipse(0, -h * 0.45, rx, h * 0.42, 0, 0.1 * Math.PI, 0.9 * Math.PI);
+          c.lineTo(rx - 10, -2);
+          c.quadraticCurveTo(0, 6, -rx + 10, -2);
+          c.closePath();
+          c.fill();
+        }),
+      ],
+      dark,
+    );
+    return;
+  }
+
+  if (sp.style === 6) {
+    // little sofa
+    if (!front) {
+      s.sprite(
+        [
+          part(main, (c) => {
+            c.fillRect(-rx, -h * 0.7, w, h * 0.7);
+            c.fillRect(-rx, -h, 18, h * 0.35);
+            c.fillRect(rx - 18, -h, 18, h * 0.35);
+          }),
+          part(dark, (c) => c.fillRect(-rx + 18, -h * 0.72, w - 36, 14)),
+          part(cushion, (c) => {
+            ell(c, -rx * 0.35, -h * 0.45, rx * 0.32, 12);
+            ell(c, rx * 0.35, -h * 0.45, rx * 0.32, 12);
+          }),
+        ],
+        dark,
+      );
+      return;
+    }
+    s.sprite(
+      [
+        part(main, (c) => {
+          c.fillRect(-rx, -h * 0.38, w, h * 0.38);
+          c.fillRect(-rx, -h * 0.38, 14, h * 0.38);
+          c.fillRect(rx - 14, -h * 0.38, 14, h * 0.38);
+        }),
+      ],
+      dark,
+    );
+    s.fill((c) => bedPattern(c, sp.style, sp.pattern, dark, rx, -h * 0.2, 4, h), dark);
+    return;
+  }
+
+  // 0 woven basket, 1 wide bowl — round tub family
   if (!front) {
-    // the far wall, the dark inside and the cushion
     s.sprite(
       [
         part(dark, (c) => {
@@ -392,7 +568,6 @@ function drawBed(s: PixelSurface, w: number, h: number, v: number, front: boolea
     );
     return;
   }
-  // the near wall: it hides the cat's lower half so it looks tucked in
   const wall = (c: Ctx) => {
     c.beginPath();
     c.moveTo(-rx, cy);
@@ -403,11 +578,13 @@ function drawBed(s: PixelSurface, w: number, h: number, v: number, front: boolea
     c.fill();
   };
   s.sprite([part(main, wall)], "#4a3350");
-  // woven bands
-  s.fill((c) => {
-    for (let y = cy + ry + 8; y < -4; y += 8) c.fillRect(-rx + 6 + (y < -h * 0.2 ? 0 : 4), y, w - 12 - (y < -h * 0.2 ? 0 : 8), 2);
-  }, dark);
-  // the rim catching the light
+  if (sp.style === 0) {
+    s.fill((c) => {
+      for (let y = cy + ry + 8; y < -4; y += 8) c.fillRect(-rx + 6 + (y < -h * 0.2 ? 0 : 4), y, w - 12 - (y < -h * 0.2 ? 0 : 8), 2);
+    }, dark);
+  } else {
+    s.fill((c) => bedPattern(c, sp.style, sp.pattern, dark, rx, cy, ry, h), dark);
+  }
   s.fill((c) => {
     c.lineWidth = 5;
     c.strokeStyle = "#000";
@@ -415,6 +592,73 @@ function drawBed(s: PixelSurface, w: number, h: number, v: number, front: boolea
     c.ellipse(0, cy, rx - 2, ry - 1, 0, 0.04 * Math.PI, 0.96 * Math.PI);
     c.stroke();
   }, "#f4d8a8");
+}
+
+/* -------------------------------------------------------------- blanket */
+const BLANKET_TONES: [string, string, string][] = [
+  ["#e63946", "#ffffff", "#1f7a45"],
+  ["#3d7bff", "#ffd23c", "#ffffff"],
+  ["#c77dff", "#ff8fb8", "#ffffff"],
+  ["#2f8f4e", "#fff3a0", "#e63946"],
+  ["#ff8fb8", "#ffffff", "#c77dff"],
+  ["#c45a28", "#f4e0c0", "#6a4a2a"],
+];
+
+function drawBlanket(s: PixelSurface, w: number, v: number): void {
+  const sp = blanketSpec(v);
+  const [a, b, ccol] = BLANKET_TONES[sp.tone];
+  const hw = w / 2;
+  // soft folded rectangle on the floor
+  s.sprite(
+    [
+      part(a, (c) => {
+        poly(c, [
+          [-hw + 6, -6],
+          [hw - 10, -10],
+          [hw - 4, -2],
+          [-hw + 2, 2],
+        ]);
+      }),
+    ],
+    mix(a, "#000000", 0.5),
+  );
+  s.fill((c) => {
+    if (sp.pattern === 0) {
+      for (let y = -18; y < 0; y += 7) c.fillRect(-hw + 10, y, w - 24, 3);
+      for (let x = -hw + 14; x < hw - 14; x += 11) c.fillRect(x, -22, 3, 20);
+    } else if (sp.pattern === 1) {
+      for (let i = 0; i < 8; i++) c.fillRect(-hw + 12 + i * ((w - 24) / 8), -20, 6, 16);
+    } else if (sp.pattern === 2) {
+      for (let i = 0; i < 5; i++) {
+        const x = -hw * 0.6 + i * hw * 0.3;
+        ell(c, x, -12, 5, 5);
+        ell(c, x - 5, -12, 5, 5);
+        poly(c, [[x - 9, -10], [x + 9, -10], [x, -2]]);
+      }
+    } else if (sp.pattern === 3) {
+      for (let i = 0; i < 6; i++) {
+        const x = -hw * 0.55 + (i % 3) * hw * 0.55;
+        const y = -16 + Math.floor(i / 3) * 8;
+        for (let k = 0; k < 10; k++) {
+          const th = (k / 10) * Math.PI * 2 - Math.PI / 2;
+          c.fillRect(x + Math.cos(th) * (k % 2 ? 2 : 5) - 1, y + Math.sin(th) * (k % 2 ? 2 : 5) - 1, 2, 2);
+        }
+      }
+    } else if (sp.pattern === 4) {
+      c.fillRect(-hw + 12, -20, w - 28, 3);
+      c.fillRect(-hw + 12, -6, w - 28, 3);
+      c.fillRect(-hw + 12, -20, 3, 17);
+      c.fillRect(hw - 18, -20, 3, 17);
+    } else {
+      for (let i = 0; i < 6; i++) {
+        const x = -hw + 16 + (i % 3) * ((w - 40) / 3);
+        const y = -18 + Math.floor(i / 3) * 8;
+        c.fillRect(x, y, 18, 7);
+      }
+    }
+  }, sp.pattern === 5 ? ccol : b);
+  // a folded corner
+  s.sprite([part(mix(a, "#ffffff", 0.15), (c) => poly(c, [[hw - 40, -18], [hw - 8, -22], [hw - 6, -8]]))], mix(a, "#000000", 0.45));
 }
 
 /* ----------------------------------------------------------------- tree */
@@ -428,178 +672,8 @@ const LEAF_PALS: [string, string, string][] = [
 const FRUITS = ["#e63946", "#ff9a1f", "#ffe14a", "#ff8fa3", "#7a4fc0", "#b0122e"];
 const BLOSSOMS = ["#ffffff", "#ffd23c", "#ff7aa8", "#9ad0ff", "#c9a4ff", "#ff9a3c"];
 
-/** A proper Christmas tree: scalloped boughs with snow, swags of gold tinsel, twinkling lights, baubles, candy canes, a star and presents. */
-function drawXmas(s: PixelSurface, w: number, h: number, v: number, t: number): void {
-  const r = tinyRng(v + 5);
-  const blink = Math.floor(t * 2.5);
-  const potH = 30;
-  const MAIN = "#1f7a45";
-  const LIGHT = "#39a85f";
-  const DARK = "#0f4a2a";
-  const LIGHTS = ["#ff4d5e", "#ffd23c", "#5aa6ff", "#5be07a", "#ff9cc4"];
-  const BALLS = ["#e63946", "#ffd23c", "#3d7bff", "#c77dff", "#ff8fb8", "#f4f4f8", "#ff9a1f"];
-  // the tree stands in a red pot
-  s.sprite([part("#6a432c", (c) => c.fillRect(-7, -potH - 10, 14, 14))], "#3e2a22");
-  s.sprite([part("#c62f3a", (c) => poly(c, [[-30, -potH], [30, -potH], [24, 0], [-24, 0]])), part("#ffd23c", (c) => c.fillRect(-31, -potH, 62, 7))], "#6a1a22");
-  const tiers = h > 390 ? 5 : 4;
-  const base = potH + 2;
-  const hc = h - base - 26;
-  const step = hc / (tiers + 0.45);
-  const T: { yb: number; yt: number; hw: number }[] = [];
-  for (let i = 0; i < tiers; i++) {
-    const yb = -base - i * step * 0.8;
-    T.push({ yb, yt: yb - step * 1.5, hw: (w / 2) * (1 - (i / tiers) * 0.74) });
-  }
-  const edgeAt = (tp: { yb: number; yt: number; hw: number }, y: number) => tp.hw * Math.max(0, Math.min(1, (y - tp.yt) / (tp.yb - tp.yt)));
-  // boughs, with scalloped lower edges
-  s.sprite(
-    T.map((tp) =>
-      part(MAIN, (c) => {
-        const n = Math.max(4, Math.round(tp.hw / 10));
-        const pts: [number, number][] = [[0, tp.yt], [tp.hw, tp.yb - 4]];
-        for (let k = 1; k < n; k++) pts.push([tp.hw - (tp.hw * 2 * k) / n, tp.yb + (k % 2 ? 7 : -1)]);
-        pts.push([-tp.hw, tp.yb - 4]);
-        poly(c, pts);
-      }),
-    ),
-    DARK,
-  );
-  s.fill((c) => T.forEach((tp) => poly(c, [[0, tp.yt + 5], [-tp.hw * 0.6, tp.yb - 6], [-tp.hw * 0.16, tp.yb - 6]])), LIGHT);
-  s.fill((c) => T.forEach((tp) => poly(c, [[tp.hw * 0.14, tp.yb - 8], [tp.hw * 0.82, tp.yb - 6], [tp.hw * 0.3, tp.yb - 2]])), DARK);
-  // snow on the tips of the boughs
-  s.fill((c) => {
-    T.forEach((tp) => {
-      const n = Math.max(4, Math.round(tp.hw / 10));
-      for (let k = 1; k < n; k += 2) ell(c, tp.hw - (tp.hw * 2 * k) / n, tp.yb + 5, 6, 3);
-      ell(c, -tp.hw * 0.3, tp.yt + (tp.yb - tp.yt) * 0.35, 5, 2.4);
-    });
-  }, "#f4f8ff");
-  // swags of gold tinsel, with a little bead on each
-  T.forEach((tp, ti) => {
-    const y0 = tp.yb - (tp.yb - tp.yt) * 0.22;
-    const y1 = tp.yb - 8 + 14;
-    const hwA = edgeAt(tp, y0) * 0.92;
-    const hwB = edgeAt(tp, tp.yb - 12) * 0.9;
-    s.fill((c) => {
-      c.lineWidth = 3.2;
-      c.lineCap = "round";
-      c.strokeStyle = "#000";
-      c.beginPath();
-      c.moveTo(-hwA, y0 - 6);
-      c.quadraticCurveTo(0, y1 - 14, hwB, y0 - 2);
-      c.stroke();
-    }, "#ffd23c");
-    // lights along the swag
-    const n = Math.max(4, Math.round(tp.hw / 14));
-    for (let k = 0; k < n; k++) {
-      const f = (k + 0.5) / n;
-      const x = -hwA + (hwB + hwA) * f;
-      const y = (1 - f) * (1 - f) * (y0 - 6) + 2 * (1 - f) * f * (y1 - 14) + f * f * (y0 - 2);
-      const col = LIGHTS[(k + ti) % LIGHTS.length];
-      const on = (k + ti + blink) % 3 === 0;
-      if (on) {
-        s.fill((c) => ell(c, x, y + 4, 8, 8), mix(col, "#ffffff", 0.3));
-        s.fill((c) => ell(c, x, y + 4, 3.4, 3.4), "#ffffff");
-      } else {
-        s.sprite([part(mix(col, "#000000", 0.2), (c) => ell(c, x, y + 4, 4.6, 4.6))], mix(col, "#000000", 0.6));
-      }
-    }
-  });
-  // baubles
-  for (let i = 0; i < 11; i++) {
-    const tp = T[Math.floor(r() * T.length)];
-    const y = tp.yt + (tp.yb - tp.yt) * (0.4 + r() * 0.5);
-    const x = (r() * 2 - 1) * edgeAt(tp, y) * 0.72;
-    const rad = 5.6 + r() * 3;
-    const col = BALLS[Math.floor(r() * BALLS.length)];
-    s.sprite([part(col, (c) => ell(c, x, y + rad, rad, rad))], mix(col, "#000000", 0.55));
-    s.fill((c) => ell(c, x - rad * 0.35, y + rad * 0.65, rad * 0.28, rad * 0.28), "#ffffff");
-    s.fill((c) => c.fillRect(x - 2, y - 1, 4, 3), "#ffd23c");
-  }
-  // candy canes
-  for (const [cx, ti] of [[-0.46, 1], [0.5, 2]] as [number, number][]) {
-    const tp = T[Math.min(ti, T.length - 1)];
-    const x = tp.hw * cx;
-    const y = tp.yb - (tp.yb - tp.yt) * 0.4;
-    for (const [col, dash] of [["#ffffff", false], ["#e63946", true]] as [string, boolean][]) {
-      s.fill((c) => {
-        c.lineWidth = 4;
-        c.lineCap = "butt";
-        c.strokeStyle = "#000";
-        if (dash) c.setLineDash([3, 4]);
-        c.beginPath();
-        c.moveTo(x, y + 16);
-        c.lineTo(x, y);
-        c.arc(x + 5, y, 5, Math.PI, Math.PI * 2.1);
-        c.stroke();
-        c.setLineDash([]);
-      }, col);
-    }
-  }
-  // the star on top, with its sparkle
-  const top = T[T.length - 1].yt - 6;
-  s.sprite(
-    [
-      part("#ffd23c", (c) => {
-        const pts: [number, number][] = [];
-        for (let i = 0; i < 10; i++) {
-          const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-          const rr = i % 2 ? 8 : 18;
-          pts.push([Math.cos(a) * rr, top - 4 + Math.sin(a) * rr]);
-        }
-        poly(c, pts);
-      }),
-    ],
-    "#c98a1c",
-  );
-  s.fill((c) => {
-    const pts: [number, number][] = [];
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-      const rr = i % 2 ? 3.4 : 9;
-      pts.push([Math.cos(a) * rr, top - 4 + Math.sin(a) * rr]);
-    }
-    poly(c, pts);
-  }, "#fff3a0");
-  const pulse = 5 + Math.sin(t * 5) * 3;
-  s.fill((c) => {
-    c.lineWidth = 2.6;
-    c.lineCap = "round";
-    c.strokeStyle = "#000";
-    for (const a of [-Math.PI / 4, (-3 * Math.PI) / 4, Math.PI / 4, (3 * Math.PI) / 4, 0, Math.PI]) {
-      c.beginPath();
-      c.moveTo(Math.cos(a) * 21, top - 4 + Math.sin(a) * 21);
-      c.lineTo(Math.cos(a) * (21 + pulse), top - 4 + Math.sin(a) * (21 + pulse));
-      c.stroke();
-    }
-  }, "#fff3a0");
-  // presents underneath, with bows
-  const gifts: [number, number, number, number, string, string][] = [
-    [-92, 34, 28, 34, "#e63946", "#ffffff"],
-    [-60, 24, 20, 26, "#3d7bff", "#ffd23c"],
-    [36, 30, 24, 30, "#ffd23c", "#e63946"],
-    [64, 36, 32, 38, "#c77dff", "#ffffff"],
-  ];
-  for (const [gx, gw, gh0, , col, rib] of gifts) {
-    const gh = gh0 - 4;
-    s.sprite([part(col, (c) => c.fillRect(gx, -gh, gw, gh))], mix(col, "#000000", 0.55));
-    s.fill((c) => {
-      c.fillRect(gx + gw / 2 - 2, -gh, 4, gh);
-      c.fillRect(gx, -gh / 2 - 2, gw, 4);
-    }, rib);
-    s.sprite([part(rib, (c) => {
-      ell(c, gx + gw / 2 - 5, -gh - 3, 5, 3.2, -0.5);
-      ell(c, gx + gw / 2 + 5, -gh - 3, 5, 3.2, 0.5);
-    })], mix(rib, "#000000", 0.55));
-  }
-}
-
-function drawTree(s: PixelSurface, w: number, h: number, v: number, t: number): void {
+function drawTree(s: PixelSurface, w: number, h: number, v: number, _t: number): void {
   const sp = treeSpec(v);
-  if (sp.shape === "xmas") {
-    drawXmas(s, w, h, v, t);
-    return;
-  }
   const [main, light, dark] = LEAF_PALS[sp.pal];
   const r = tinyRng(v + 99);
   const conifer = sp.shape === "pine";
@@ -838,12 +912,6 @@ function drawTower(s: PixelSurface, v: number, t: number): void {
 export const BLOOMS = ["#ff6f91", "#ffd23c", "#ffffff", "#c77dff", "#ff9a3c", "#5aa6ff", "#ff4d5e", "#ff9cc4", "#ff7a5c", "#8fd8ff", "#b9a4ff", "#fff0b8"];
 /** how many different kinds of flower there are */
 export const FLOWER_KINDS = 14;
-
-/** Blend two #rrggbb colours. */
-function mix(a: string, b: string, k: number): string {
-  const p = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
-  return "#" + [0, 1, 2].map((i) => Math.round(p(a, i) * (1 - k) + p(b, i) * k).toString(16).padStart(2, "0")).join("");
-}
 
 /**
  * One flower on a stem, rooted at (x, base). The variant number picks the kind (daisy, tulip, five-petal, sunflower, rose,
@@ -1090,13 +1158,13 @@ function drawGarden(s: PixelSurface, w: number, h: number, v: number, t: number)
 }
 
 /* ----------------------------------------------------------- the one view */
-const ANIMATED: DecorKind[] = ["tank", "tower", "garden", "flower"];
-const animated = (kind: DecorKind, v: number) => ANIMATED.includes(kind) || (kind === "tree" && treeSpec(v).shape === "xmas");
+const ANIMATED: DecorKind[] = ["tank", "tower", "garden", "flower", "xmas"];
+const animated = (kind: DecorKind) => ANIMATED.includes(kind);
 
 export const DecorArt = memo(function DecorArt({ kind, v, frame, layer }: { kind: DecorKind; v: number; frame: number; layer: "back" | "front" }) {
   const { w, h } = decorSize(kind, v);
   const t = frame / 8;
-  const dep = `${kind}:${v}:${layer}:${animated(kind, v) ? frame : 0}`;
+  const dep = `${kind}:${v}:${layer}:${animated(kind) ? frame : 0}`;
   return (
     <Art
       w={w + 20}
@@ -1121,6 +1189,12 @@ export const DecorArt = memo(function DecorArt({ kind, v, frame, layer }: { kind
             break;
           case "flower":
             drawFlower(s, 0, -2, 34 + (Math.floor(v / 2016) % 7) * 4, v, t, 1.5);
+            break;
+          case "xmas":
+            drawXmasScene(s, v, t);
+            break;
+          case "blanket":
+            drawBlanket(s, w, v);
             break;
         }
       }}

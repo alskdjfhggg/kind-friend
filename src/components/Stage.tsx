@@ -14,7 +14,7 @@ interface StageProps {
 }
 
 interface Press {
-  target: "cat" | "plush";
+  target: "cat" | "plush" | "lizard";
   id: number;
   x: number;
   y: number;
@@ -27,12 +27,21 @@ const DOUBLE_CLICK_MS = 340;
 /** the bunny's double click is a bit more forgiving (Windows' own double click is about 500 ms) */
 const BUNNY_DOUBLE_CLICK_MS = 600;
 
-const MENU_HEIGHT = 88 + 5 * 34 + 14;
-const WEB_MENU_HEIGHT = 7 * 43 + 24;
+const MENU_HEIGHT = 88 + 7 * 34 + 14;
+const WEB_MENU_HEIGHT = 9 * 43 + 24;
 
 const QUIET_KEY = "deskpet.quiet";
 const DECOR_KEY = "deskpet.decor";
-const DECOR_NAMES: Record<DecorKind, string> = { tank: "Fish tank", bed: "Cat bed", tree: "Tree", tower: "Cat tower", garden: "Garden", flower: "Flower" };
+const DECOR_NAMES: Record<DecorKind, string> = {
+  tank: "Fish tank",
+  bed: "Cat bed",
+  tree: "Tree",
+  tower: "Cat tower",
+  garden: "Garden",
+  flower: "Flower",
+  blanket: "Blanket",
+  xmas: "Merry Christmas",
+};
 
 /** How far a decor pops in / shrinks out (a temporary one grows and then withers away). */
 function decorPop(born: number, die: number, now: number): number {
@@ -219,9 +228,10 @@ export function Stage({ world, onQuit }: StageProps) {
       // every time it is opened there is a Christmas tree (and everyone is in a Santa hat), unless one is already standing.
       // Put away from the menu it stays away until the next start-up, or until it turns up again as a random surprise.
       if (!world.hasXmas()) {
-        world.addDecor("tree", { v: xmasVariant(Math.random), x: world.w * (0.62 + Math.random() * 0.25) });
+        world.addDecor("xmas", { v: xmasVariant(Math.random), x: world.w * (0.62 + Math.random() * 0.25) });
         localStorage.setItem(DECOR_KEY, JSON.stringify(world.exportDecor()));
       }
+      world.ensureLizard();
     } catch {
       /* nothing saved */
     }
@@ -232,24 +242,27 @@ export function Stage({ world, onQuit }: StageProps) {
   }, [world]);
 
   // dragging a piece of decor along the floor
-  const decorDrag = useRef<{ id: number; dx: number } | null>(null);
+  const decorDrag = useRef<{ id: number; dx: number; x0: number; moved: boolean } | null>(null);
   const decorDown = (id: number, x: number) => (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const d = world.decor.find((q) => q.id === id);
-    decorDrag.current = { id, dx: d ? d.x - (e.clientX / viewScale()) : 0 };
+    decorDrag.current = { id, dx: d ? d.x - (e.clientX / viewScale()) : 0, x0: e.clientX / viewScale(), moved: false };
     void x;
     setMenu(null);
   };
   const decorMove = (e: RPointerEvent<HTMLDivElement>) => {
     const dr = decorDrag.current;
-    if (dr) world.moveDecor(dr.id, (e.clientX / viewScale()) + dr.dx);
+    if (!dr) return;
+    if (!dr.moved && Math.abs((e.clientX / viewScale()) - dr.x0) > DRAG_PX) dr.moved = true;
+    if (dr.moved) world.moveDecor(dr.id, (e.clientX / viewScale()) + dr.dx);
   };
   const decorUp = (e: RPointerEvent<HTMLDivElement>) => {
     const dr = decorDrag.current;
     decorDrag.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-    if (dr) world.dropDecor(dr.id);
+    if (!dr) return;
+    if (dr.moved) world.dropDecor(dr.id);
   };
 
   // pointer tracking (browser / dev mode; in Tauri the cursor is polled globally)
@@ -325,7 +338,7 @@ export function Stage({ world, onQuit }: StageProps) {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const down = (target: "cat" | "plush") => (e: RPointerEvent<HTMLDivElement>) => {
+  const down = (target: "cat" | "plush" | "lizard") => (e: RPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     press.current = { target, id: e.pointerId, x: (e.clientX / viewScale()), y: (e.clientY / viewScale()), dragging: false };
@@ -340,10 +353,12 @@ export function Stage({ world, onQuit }: StageProps) {
       if (Math.hypot((e.clientX / viewScale()) - p.x, (e.clientY / viewScale()) - p.y) < DRAG_PX) return;
       p.dragging = true;
       if (p.target === "cat") world.grabCat((e.clientX / viewScale()), (e.clientY / viewScale()));
-      else world.grabPlush((e.clientX / viewScale()), (e.clientY / viewScale()));
+      else if (p.target === "plush") world.grabPlush((e.clientX / viewScale()), (e.clientY / viewScale()));
+      else world.grabLizard((e.clientX / viewScale()), (e.clientY / viewScale()));
     }
     if (p.target === "cat") world.moveHeld((e.clientX / viewScale()), (e.clientY / viewScale()));
-    else world.movePlush((e.clientX / viewScale()), (e.clientY / viewScale()));
+    else if (p.target === "plush") world.movePlush((e.clientX / viewScale()), (e.clientY / viewScale()));
+    else world.moveLizard((e.clientX / viewScale()), (e.clientY / viewScale()));
   };
 
   const up = (e: RPointerEvent<HTMLDivElement>) => {
@@ -354,7 +369,10 @@ export function Stage({ world, onQuit }: StageProps) {
     world.lastPointerX = (e.clientX / viewScale());
     if (p.dragging) {
       if (p.target === "cat") world.releaseCat();
-      else world.releasePlush();
+      else if (p.target === "plush") world.releasePlush();
+      else world.releaseLizard();
+    } else if (p.target === "lizard") {
+      // a tap: nothing special (calm lizard)
     } else if (p.target === "cat") {
       // a second click right after the first one: bunny time
       const now = performance.now();
@@ -517,6 +535,11 @@ export function Stage({ world, onQuit }: StageProps) {
                 <DecorArt kind="bed" v={d.v} frame={0} layer="front" />
               </div>
             )}
+            {d.kind === "blanket" && world.blanketK > 0.02 && (
+              <div style={{ ...base, zIndex: 5, opacity: world.blanketK }}>
+                <DecorArt kind="blanket" v={d.v} frame={0} layer="front" />
+              </div>
+            )}
           </div>
         );
       })}
@@ -530,8 +553,9 @@ export function Stage({ world, onQuit }: StageProps) {
             width: 0,
             height: 0,
             transformOrigin: "0 0",
-            zIndex: 2,
+            zIndex: world.lizard.held ? 24 : 9,
             transform: `translate(${snap(world.lizard.x)}px, ${snap(world.lizard.y)}px) rotate(${world.lizard.rot}deg) scale(${world.lizard.flip * 1.7 * world.lizard.scale}, ${1.7 * world.lizard.scale})`,
+            pointerEvents: "none",
           }}
         >
           <LizardArt frame={Math.floor(world.lizard.t * 14)} moving={Math.round(world.lizard.moving * 4) / 4} />
@@ -636,6 +660,21 @@ export function Stage({ world, onQuit }: StageProps) {
           onContextMenu={context}
         />
       )}
+      {(() => {
+        const lb = world.lizardBox();
+        if (!lb) return null;
+        return (
+          <div
+            className="grab hitbox"
+            data-hit
+            style={{ left: lb.x0, top: lb.y0, width: lb.x1 - lb.x0, height: lb.y1 - lb.y0, zIndex: world.lizard?.held ? 25 : 10 }}
+            onPointerDown={down("lizard")}
+            onPointerMove={move}
+            onPointerUp={up}
+            onContextMenu={context}
+          />
+        );
+      })()}
       <div
         className="grab hitbox"
         style={{ left: catBox.x0, top: catBox.y0, width: catBox.x1 - catBox.x0, height: catBox.y1 - catBox.y0, zIndex: cat.held ? 23 : 6 }}

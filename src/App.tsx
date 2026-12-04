@@ -16,7 +16,6 @@ export function App() {
     if (!new URLSearchParams(window.location.search).has("static")) return;
     world["eggMean"] = 1e12;
     world["firstEggT"] = 1e12;
-    world["lizardT"] = 1e12;
     let stop = false;
     const loop = () => {
       if (stop) return;

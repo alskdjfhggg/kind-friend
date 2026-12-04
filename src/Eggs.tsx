@@ -21,7 +21,6 @@ const EGGS: { kind: EggKind; name: string; note: string }[] = [
   { kind: "disco", name: "迪斯科", note: "彩灯旋转，满屏猫和兔子跳舞，彩纸飘落" },
   { kind: "aquarium", name: "鱼缸", note: "随机大小、随机鱼种和数量的鱼缸，猫来看鱼" },
   { kind: "garden", name: "花海", note: "满地长出各色花朵，花瓣飘落" },
-  { kind: "lizard", name: "白蜥蜴", note: "白色红眼蜥蜴满屏幕乱窜（地面、墙、天花板），兔子在后面追" },
   { kind: "gift", name: "猫送花", note: "猫叼一朵花放到兔子面前" },
   { kind: "thunder", name: "雷雨闪电", note: "暴雨下起来，闪电连闪，屏幕闪白光，猫吓一跳" },
   { kind: "heartrain", name: "爱心雨", note: "满屏爱心往下飘，猫开心地坐着" },
@@ -30,7 +29,7 @@ const EGGS: { kind: EggKind; name: string; note: string }[] = [
   { kind: "butterflies", name: "蝴蝶群", note: "蝴蝶从屏幕两边飞进来，猫盯着看" },
   { kind: "fireflies", name: "萤火虫夜", note: "一群萤火虫在屏幕上飞，猫跟着看" },
   { kind: "snowfall", name: "大雪", note: "雪下得很大，猫会打喷嚏" },
-  { kind: "static", name: "坏电视", note: "整屏无规律雪花，大约二十秒，然后恢复" },
+  { kind: "static", name: "坏电视", note: "整屏无规律雪花，大约五秒，然后恢复" },
 ];
 
 /** Behaviours to look at on their own (not surprises). */
@@ -41,12 +40,14 @@ const PREVIEWS: { kind: "belly" | "bellybunny" | "hangpeek"; name: string; note:
 ];
 
 /** Background things, as the right-click menu adds them. */
-const DECORS: { kind: "tank" | "bed" | "tree" | "tower" | "garden"; name: string }[] = [
+const DECORS: { kind: "tank" | "bed" | "tree" | "tower" | "garden" | "blanket" | "xmas"; name: string }[] = [
   { kind: "tank", name: "＋鱼缸" },
   { kind: "bed", name: "＋猫窝" },
   { kind: "tree", name: "＋树" },
   { kind: "tower", name: "＋猫爬架" },
   { kind: "garden", name: "＋花园" },
+  { kind: "blanket", name: "＋小毯子" },
+  { kind: "xmas", name: "＋Merry Christmas" },
 ];
 
 function clearKind(w: World, kind: "tree" | "tower" | "bed" | "tank") {
@@ -101,7 +102,6 @@ async function waitDone(w: World, kind: EggKind, ms = 45000): Promise<void> {
     const busy =
       w.clones.length > 0 ||
       w.fx !== null ||
-      w.lizard !== null ||
       w["ambient"] !== null ||
       w.decor.some((d) => d.temp) ||
       w["gift"] !== null ||
@@ -123,7 +123,6 @@ export function Eggs() {
   const [world] = useState(() => {
     const w = new World(Math.random, window.innerWidth / viewScale(), window.innerHeight / viewScale());
     w["eggMean"] = 1e12;
-    w["lizardT"] = 1e12;
     w["firstEggT"] = 1e12;
     (window as unknown as { __world: World }).__world = w;
     return w;
@@ -241,15 +240,15 @@ export function Eggs() {
           style={btn(true)}
           onClick={() => {
             if (world.hasXmas()) {
-              for (const d of world.decor.filter((x) => x.kind === "tree" && !x.temp)) world.removeDecor(d.id);
-              setStatus("圣诞树收起来了，帽子也摘了");
+              world.toggleDecor("xmas");
+              setStatus("Merry Christmas 已关掉（帽子也摘了）；再点一次会换一套新的");
             } else {
-              world.addDecor("tree", { v: xmasVariant(Math.random) });
-              setStatus("圣诞树：星星、彩灯闪烁、彩球、拐杖糖、礼物；猫和兔子都戴上圣诞帽（再点一次收起）");
+              world.toggleDecor("xmas");
+              setStatus("Merry Christmas：不同的树、花环、礼物包装、飘雪；猫和兔子都戴上圣诞帽");
             }
           }}
         >
-          圣诞树＋帽子
+          Merry Christmas
         </button>
         <button
           type="button"
