@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Stage } from "./components/Stage";
 import { viewScale } from "./core/window";
 import { World, type EggKind } from "./core/world";
-import { RARE_TANK_CHANCE, tankSetup, xmasVariant } from "./core/decor";
+import { RARE_TANK_CHANCE, tankSetup } from "./core/decor";
 
 const EGGS: { kind: EggKind; name: string; note: string }[] = [
   { kind: "swarm", name: "四面猫潮", note: "上下左右到处是猫" },
