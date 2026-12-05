@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
 import { bedSpec, blanketSpec, decorSize, tankSetup, tinyRng, towerSpec, treeSpec, type DecorKind } from "../core/decor";
-import { rigPerPx } from "../core/draw";
+import { festive, rigPerPx } from "../core/draw";
 import { PixelSurface, PX, type Part } from "../core/pixel";
 import { U } from "../core/world";
 import { ell, mix, part, poly, type Ctx } from "./artkit";
@@ -1206,11 +1206,12 @@ export const DecorArt = memo(function DecorArt({ kind, v, frame, layer }: { kind
 /** A white lizard with red eyes, head to the right, feet on the line y = 0. */
 export const LizardArt = memo(function LizardArt({ frame, moving }: { frame: number; moving: number }) {
   const t = frame / 14;
+  const santa = festive.santa;
   return (
     <Art
       w={190}
-      h={60}
-      dep={`${frame}:${moving.toFixed(1)}`}
+      h={santa ? 100 : 60}
+      dep={`${frame}:${moving.toFixed(1)}:${santa ? 1 : 0}`}
       draw={(s) => {
         const run = moving;
         const ph = t * 16 * run;
@@ -1218,7 +1219,6 @@ export const LizardArt = memo(function LizardArt({ frame, moving }: { frame: num
         const body = "#f6f6f8";
         const shade = "#d2d2e0";
         const edge = "#8a8aa6";
-        // tail: a long taper that snakes
         const parts: Part[] = [];
         const tail: [number, number, number][] = [];
         for (let i = 0; i < 12; i++) {
@@ -1226,7 +1226,6 @@ export const LizardArt = memo(function LizardArt({ frame, moving }: { frame: num
           tail.push([-20 - i * 5.6, -13 + Math.sin(t * 9 * (0.4 + run) - i * 0.7) * waveAmp * k + k * 8, 7 * (1 - k * 0.88) + 0.8]);
         }
         tail.forEach(([x, y, r], i) => parts.push(part(i % 2 ? shade : body, (c) => ell(c, x, y, r + 1.5, r))));
-        // legs under the body, two pairs in opposite step: the far side first (darker)
         const leg = (hx: number, off: number, far: boolean) => {
           const a = Math.sin(ph + off) * 8 * (run > 0.3 ? 1 : 0.15);
           const lift = Math.max(0, Math.cos(ph + off)) * 5 * run;
@@ -1244,15 +1243,27 @@ export const LizardArt = memo(function LizardArt({ frame, moving }: { frame: num
         parts.push(part(body, (c) => ell(c, 36, -14, 7, 5.5)));
         parts.push(leg(-14, 0, false), leg(15, Math.PI, false));
         s.sprite(parts, edge);
-        // a pale belly shading and a row of spots down the back
         s.fill((c) => {
           ell(c, 2, -8, 20, 3);
           for (let i = 0; i < 5; i++) ell(c, -14 + i * 8, -21, 2.2, 1.6);
         }, shade);
-        // a big red eye
-        s.fill((c) => ell(c, 30, -18.5, 3.6, 3.6), "#ff1f3a");
-        s.fill((c) => ell(c, 31, -19.6, 1.2, 1.2), "#ffd0d8");
         s.fill((c) => c.fillRect(40, -14, 4, 1.5), "#8a8aa6");
+        if (santa) {
+          // sit on the crown; eye is stamped after so the brim never clips it
+          const hx = 26;
+          const hy = -21;
+          s.sprite(
+            [part("#d8262f", (c) => poly(c, [[hx - 10, hy], [hx + 12, hy - 2], [hx + 4, hy - 18], [hx - 6, hy - 24], [hx - 16, hy - 14]]))],
+            "#8a1a22",
+          );
+          s.fill((c) => ell(c, hx + 1, hy - 1, 12, 3.2, -0.08), "#ffffff");
+          s.sprite([part("#ffffff", (c) => ell(c, hx - 14, hy - 18, 4.2, 4.2))], "#c8c8d0");
+        }
+        // full 2×2 red block — no highlight cell (that looked like a missing corner)
+        {
+          const [ax, ay] = s.toArt(30, -18);
+          s.stamp(["rr", "rr"], ax, ay, { r: "#ff1f3a" });
+        }
       }}
     />
   );

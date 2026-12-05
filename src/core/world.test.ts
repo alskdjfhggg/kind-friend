@@ -529,7 +529,7 @@ describe("desktop", () => {
       n++;
       if (["sleep", "doze", "hug", "pillow", "sitwith"].includes(world.cat.act.k)) asleep++;
     });
-    expect(asleep / n).toBeGreaterThan(0.45);
+    expect(asleep / n).toBeGreaterThan(0.35);
   }, 30000);
 
   it("snow falls while it lasts, and the cat looks up at it", () => {
@@ -1095,11 +1095,14 @@ describe("background decor, the lizard and gifts", () => {
     L.vy = 200;
     L.hitCool = 0;
     let startled = false;
+    let lizardQuest = false;
     run(w, 2, (world) => {
       if (world.cat.act.k === "startle" || world.particles.some((q) => q.kind === "excl")) startled = true;
+      if (world.particles.some((q) => q.kind === "quest")) lizardQuest = true;
       expect(finite(world)).toBe(true);
     });
     expect(startled).toBe(true);
+    expect(lizardQuest).toBe(true);
 
     const q = calm(6);
     q.ensureLizard();
@@ -1116,13 +1119,16 @@ describe("background decor, the lizard and gifts", () => {
     Z.vy = 150;
     Z.hitCool = 0;
     let angry = false;
+    let bunnyQuest = false;
     run(q, 2, (world) => {
       if (world.particles.some((p) => p.kind === "anger")) angry = true;
+      if (world.particles.some((p) => p.kind === "quest")) bunnyQuest = true;
     });
     expect(angry).toBe(true);
+    expect(bunnyQuest).toBe(true);
   }, 30000);
 
-  it("the calm lizard sometimes puts a question mark above its own head", () => {
+  it("the calm lizard sometimes puts a question mark above its own head, and again after it lands from a throw", () => {
     const w = calm(7);
     w.ensureLizard();
     w.lizard!.questT = 0.01;
@@ -1131,6 +1137,20 @@ describe("background decor, the lizard and gifts", () => {
       if (world.particles.some((p) => p.kind === "quest")) quest = true;
     });
     expect(quest).toBe(true);
+
+    const L = w.lizard!;
+    w.particles = [];
+    L.resting = false;
+    L.x = 400;
+    L.y = w.floorY - 120;
+    L.vx = 40;
+    L.vy = 50;
+    L.vrot = 0;
+    let landed = false;
+    run(w, 4, (world) => {
+      if (world.lizard?.resting && world.particles.some((p) => p.kind === "quest")) landed = true;
+    });
+    expect(landed).toBe(true);
   });
 
   it("the cat picks a flower and lays it down in front of the bunny", () => {

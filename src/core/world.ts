@@ -3457,7 +3457,7 @@ export class World {
   /** Put the calm white lizard on the desk (always there in a real session). */
   ensureLizard(): void {
     if (this.lizard) return;
-    // sit out in the open near the pets, big enough to spot and grab
+    // sit out in the open near the pets; fixed size, a bit under the cat
     const x = clamp(this.w * (0.38 + this.rng() * 0.24), 120, this.w - 120);
     this.lizard = {
       x,
@@ -3465,7 +3465,7 @@ export class World {
       rot: 0,
       flip: this.rng() < 0.5 ? 1 : -1,
       t: 0,
-      scale: 1.35 + this.rng() * 0.35,
+      scale: 1,
       vx: 0,
       vy: 0,
       vrot: 0,
@@ -3522,6 +3522,14 @@ export class World {
     L.vrot = clamp(v.x * 0.55, -900, 900);
   }
 
+  /** A calm "?" above the lizard's head (glyphs only, never words). */
+  private lizardQuest(life = 1.5): void {
+    const L = this.lizard;
+    if (!L) return;
+    this.spawn("quest", { x: L.x + 10 * L.flip, y: L.y - 78 * L.scale }, { vx: 4 * L.flip, vy: -28, life, size: 1.05 });
+    L.questT = 8 + this.rng() * 16;
+  }
+
   private updateLizard(dt: number): void {
     // always keep the white lizard on the desk — quiet mode does not hide it
     if (!this.lizard) {
@@ -3576,14 +3584,18 @@ export class World {
             L.resting = true;
             L.rot = 0;
             L.moving = 0;
+            // after a throw (or a bounce) settles: a puzzled "?"
+            this.lizardQuest(1.6);
           }
         }
       }
-      // flung into a pet: glyphs only (no words) — cat arches its back, bunny shows an anger vein
+      // flung into a pet: glyphs only (no words) — cat arches its back, bunny shows an anger vein;
+      // the lizard itself also puts up a "?"
       if (L.hitCool <= 0 && Math.hypot(L.vx, L.vy) > 280) {
         if (!c.held && c.surface === "floor" && Math.hypot(L.x - c.x, L.y - (c.y - c.z)) < 70 + 30 * L.scale) {
           L.hitCool = 1.4;
           L.vx *= -0.55;
+          this.lizardQuest(1.3);
           this.puffAboveHead("excl", 1, { life: 0.9 });
           if (this.canSettle() || ["sit", "lie", "loaf", "look", "alert", "tilt", "sleep", "yawn", "purr"].includes(c.act.k)) {
             this.setAct("startle", { dur: 0.9 });
@@ -3591,6 +3603,7 @@ export class World {
         } else if (p.present && p.mode === "free" && Math.hypot(L.x - p.x, L.y - p.y) < 55 + 25 * L.scale) {
           L.hitCool = 1.4;
           L.vx *= -0.55;
+          this.lizardQuest(1.3);
           this.spawn("anger", { x: p.x + 8, y: p.y - 95 * U }, { vx: 10, vy: -36, life: 1.5, size: 1.1 });
           if (p.resting && !p.over) p.over = { anim: "look", t: 0, dur: 1.6 };
         }
@@ -3600,10 +3613,7 @@ export class World {
 
     // calm on the floor: now and then a "?" of its own, and a short wander
     L.moving = L.walkTo !== null ? 0.55 : Math.max(0, L.moving - dt * 3);
-    if (L.questT <= 0) {
-      L.questT = 14 + this.rng() * 28;
-      this.spawn("quest", { x: L.x + 6, y: L.y - 42 * L.scale }, { vx: 4, vy: -22, life: 1.4, size: 0.85 });
-    }
+    if (L.questT <= 0) this.lizardQuest(1.5);
     if (L.walkTo !== null) {
       const d = L.walkTo - L.x;
       if (Math.abs(d) < 3) {
