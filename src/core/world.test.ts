@@ -1297,15 +1297,9 @@ describe("Christmas, the bed and the surprise timing", () => {
     expect(w["eggMean"]).toBe(300);
   });
 
-  it("a real session opens on television snow for twenty seconds, then it is gone", () => {
-    const w = new World(Math.random, 1280, 720);
-    expect(w.fx?.k).toBe("static");
-    expect(w.fx?.dur).toBe(5);
+  it("a real session no longer opens on television snow", () => {
+    expect(new World(Math.random, 1280, 720).fx).toBeNull();
     expect(new World(seeded(1), 1280, 720).fx).toBeNull();
-    run(w, 4);
-    expect(w.fx?.k).toBe("static");
-    run(w, 2);
-    expect(w.fx).toBeNull();
   });
 
   it("a Merry Christmas scene comes back as a surprise only when there is none, and a rare tank holds something rare", () => {
