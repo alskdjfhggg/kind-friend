@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { PixelCat, PixelGlyph, PixelPlush, PixelPuddle, PixelShadow } from "./Sprites";
-import { DecorArt, LizardArt } from "./Decor";
+import { CandyArt, DecorArt, LizardArt } from "./Decor";
 import { decorShapes, MENU_DECOR, xmasVariant, type DecorKind } from "../core/decor";
 import { festive } from "../core/draw";
 import { PX } from "../core/pixel";
@@ -544,6 +544,19 @@ export function Stage({ world, onQuit }: StageProps) {
         );
       })}
 
+      {world.candy && (
+        <div
+          className="actor"
+          style={{
+            transform: `translate(${snap(world.candy.x)}px, ${snap(world.candy.y)}px) scale(1.35)`,
+            zIndex: 12,
+            pointerEvents: "none",
+          }}
+        >
+          <CandyArt />
+        </div>
+      )}
+
       {world.lizard && (
         <div
           style={{
@@ -553,12 +566,13 @@ export function Stage({ world, onQuit }: StageProps) {
             width: 0,
             height: 0,
             transformOrigin: "0 0",
-            zIndex: world.lizard.held ? 24 : 9,
+            // mouthed / riding lizard sits with the cat; free lizard above decor
+            zIndex: world.lizard.held ? 24 : world.lizard.carried || world.lizard.riding ? 5 : 9,
             transform: `translate(${snap(world.lizard.x)}px, ${snap(world.lizard.y)}px) rotate(${world.lizard.rot}deg) scale(${world.lizard.flip * 1.7 * world.lizard.scale}, ${1.7 * world.lizard.scale})`,
             pointerEvents: "none",
           }}
         >
-          <LizardArt frame={Math.floor(world.lizard.t * 14)} moving={Math.round(world.lizard.moving * 4) / 4} />
+          <LizardArt frame={Math.floor(world.lizard.t * 14)} moving={Math.round(world.lizard.moving * 4) / 4} eating={world.lizard.eating} />
         </div>
       )}
 

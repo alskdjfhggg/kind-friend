@@ -89,6 +89,9 @@ export type ActKind =
   | "alert"
   | "happy"
   | "swat"
+  | "groundpaw"
+  | "floornuzzle"
+  | "backlick"
   | "grab"
   | "stalk"
   | "walk"
@@ -267,7 +270,8 @@ export type EggKind =
   | "snowfall"
   | "xmas"
   | "raretank"
-  | "static";
+  | "static"
+  | "lizardcandy";
 
 /** Background surprises: they run for a while on their own, the cat carries on as usual. */
 export type AmbientKind = "thunder" | "heartrain" | "choir" | "bubbles" | "butterflies";
@@ -314,6 +318,12 @@ export interface Lizard {
   resting: boolean;
   /** being dragged by the pointer */
   held: boolean;
+  /** hanging from the cat's mouth (like the bunny mouth-carry) */
+  carried: boolean;
+  /** napping on the cat's back */
+  riding: boolean;
+  /** jaws open (candy egg) */
+  eating: boolean;
   /** 1 while moving / airborne, 0 while calm (drives the leg animation) */
   moving: number;
   /** seconds until the next calm "?" above its head */
@@ -442,6 +452,9 @@ export class World {
   private rng: () => number;
   private nextId = 1;
   private lastPlay = -999;
+  private lastLizardPlay = 0;
+  /** real sessions: mouth-carry the lizard once within the first minute */
+  private lizardBootCarryT = 1e12;
   private playPlan: Plan = "random";
   private fetchPending = false;
   /** the bunny was let go: see what to make of it once it has landed */
@@ -494,6 +507,11 @@ export class World {
   /** the white lizard that always lives on the desk */
   lizard: Lizard | null = null;
   private lizardSamples: { t: number; x: number; y: number }[] = [];
+  /** wrapped candy for the lizard-candy surprise (null when none) */
+  candy: { x: number; y: number } | null = null;
+  private candyEgg: { t: number; stage: number; lx: number; ly: number; scale0: number } | null = null;
+  /** live sessions: a lizard-candy egg is queued within the first two minutes */
+  private lizardCandyT = 1e12;
   /** the blanket the bunny has curled up under (hides its lower half a little), and how far that has taken hold */
   private inBlanket = -1;
   blanketK = 0;
@@ -588,6 +606,10 @@ export class World {
     this.w = w;
     this.h = h;
     this.firstEggT = rng === Math.random ? 40 + Math.random() * 250 : 1e12;
+    // wrapped-candy lizard surprise: sometime in the first two minutes of a real session
+    this.lizardCandyT = rng === Math.random ? 12 + Math.random() * 100 : 1e12;
+    // first minute: guaranteed mouth-carry of the lizard
+    this.lizardBootCarryT = rng === Math.random ? 8 + Math.random() * 45 : 1e12;
     // a real session always has the calm white lizard on the desk (seeded test worlds leave it off until asked)
     if (rng === Math.random) this.ensureLizard();
     const x = w * 0.35;
@@ -951,6 +973,7 @@ export class World {
     }
     const wasAsleep = c.act.k === "sleep";
     if (c.carrying) this.dropPlush(0.4);
+    if (this.lizard?.carried) this.dropLizardCarry(0.4);
     if (c.hugging) this.releaseHug();
     if (c.surface !== "floor") this.dropFromWall();
     if (c.airborne) return;
@@ -1105,6 +1128,8 @@ export class World {
     c.glitch = 0;
     this.sizeT = 0;
     if (this.voidMode) this.dismissVoid();
+    if (c.carrying) this.dropPlush(0.5);
+    if (this.lizard?.carried) this.dropLizardCarry(0.5);
     c.held = true;
     c.airborne = false;
     c.z = 0;
@@ -1250,6 +1275,8 @@ export class World {
     if (c.surface !== "floor") this.dropFromWall();
     if (c.airborne) return;
     this.waiting = false;
+    // bunny comes first — drop a mouthed lizard if the cat has one
+    if (this.lizard?.carried) this.dropLizardCarry(0.35);
     if (c.perch > 0) {
       // down from the window first, then off to the bunny
       if (!p.present) this.summonPlush(true);
@@ -1302,6 +1329,7 @@ export class World {
     const c = this.cat;
     if (c.held || c.airborne) return;
     if (c.carrying) this.dropPlush(0.3);
+    if (this.lizard?.carried) this.dropLizardCarry(0.3);
     if (c.hugging) this.releaseHug();
     if (c.surface !== "floor") this.dropFromWall();
     switch (cmd) {
@@ -1519,7 +1547,8 @@ export class World {
   private updateAnimName(): void {
     const c = this.cat;
     const a = c.act;
-    const carry = c.carrying && c.carryStyle === "mouth";
+    // bunny in the mouth, or the lizard — same crouched carry gait
+    const carry = (c.carrying && c.carryStyle === "mouth") || !!this.lizard?.carried;
     let anim: CatAnim = "sit";
     switch (a.k) {
       case "sit":
@@ -1552,6 +1581,15 @@ export class World {
         break;
       case "swat":
         anim = "swat";
+        break;
+      case "groundpaw":
+        anim = "groundpaw";
+        break;
+      case "floornuzzle":
+        anim = "floornuzzle";
+        break;
+      case "backlick":
+        anim = "backlick";
         break;
       case "grab":
       case "sniff":
@@ -1736,6 +1774,9 @@ export class World {
     const r = this.restricted || c.sizeTo > 1.4;
     const playable = this.plushAvailable() && !r && this.time - this.lastPlay > 18;
     const social = this.plushAvailable() && !r && this.time - this.lastPlay > 5;
+    // casual plays after a short cool-down; overdue if nothing for 5 minutes
+    const lizardPlay = this.lizardAvailable() && !r && this.time - this.lastLizardPlay > 45;
+    const lizardOverdue = this.lizardAvailable() && !r && this.time - this.lastLizardPlay > 300;
     // the cursor is moving around the bottom of the screen: tempting to chase
     const cursorLive = this.time - this.cursorSeen < 1.5 && this.cursor.x > 40 && this.cursor.x < this.w - 40 && this.cursor.y > this.h - 520;
     const opts: [string, number][] = [
@@ -1769,6 +1810,7 @@ export class World {
       ["play", playable ? 4 : 0],
       ["hugnap", playable ? 0.5 : 0],
       ["ride", playable ? 0.8 : 0],
+      ["lizardplay", lizardOverdue ? 18 : lizardPlay ? 2.8 : 0],
       ["social", social ? 4 : 0],
       ["patrol", r ? 0 : 0.45],
       ["beg", 0.35],
@@ -1961,6 +2003,9 @@ export class World {
       case "hugnap":
         this.startPlay("hug", false);
         break;
+      case "lizardplay":
+        if (!this.startLizardPlay(false)) this.setAct("sit", { dur: rand(1.2, 2.4) });
+        break;
       case "patrol":
         this.startPatrol();
         break;
@@ -1989,7 +2034,7 @@ export class World {
       if (plan === "hug" || plan === "ride") this.playPlan = plan;
       return true;
     }
-    if (!p.present || p.mode !== "free" || c.carrying || c.hugging || c.perch > 0) return false;
+    if (!p.present || p.mode !== "free" || c.carrying || c.hugging || c.perch > 0 || this.lizard?.carried) return false;
     if (!force && !this.plushAvailable() && plan !== "fetch") return false;
     this.playPlan = plan;
     this.lastPlay = this.time;
@@ -2515,8 +2560,113 @@ export class World {
       case "static":
         this.startFx("static");
         break;
+      case "lizardcandy":
+        if (!this.startLizardCandy()) return false;
+        break;
     }
     return true;
+  }
+
+  /** Wrapped candy appears; the lizard grows, gulps it (wrapper and all), then shrinks back. */
+  startLizardCandy(): boolean {
+    this.ensureLizard();
+    const L = this.lizard;
+    const c = this.cat;
+    if (!L) return false;
+    if (c.carrying) this.dropPlush(0.3);
+    if (L.carried) this.dropLizardCarry(0.2);
+    if (L.riding) this.dropLizardRide();
+    if (c.hugging) this.releaseHug();
+    L.held = false;
+    L.resting = true;
+    L.eating = false;
+    L.vx = L.vy = L.vrot = 0;
+    L.rot = 0;
+    L.walkTo = null;
+    L.y = this.floorY;
+    L.x = clamp(L.x, 200, this.w - 200);
+    // float a readable wrapped candy at giant-mouth height (mouth ≈ (42,-12) × Stage 1.7×scale)
+    const big = 2.35;
+    const S = 1.7 * big;
+    const mouthX = L.x + L.flip * 42 * S;
+    const mouthY = L.y - 12 * S;
+    this.candy = {
+      x: clamp(mouthX, 80, this.w - 80),
+      // CandyArt draws its body ~18 above its origin
+      y: mouthY + 18,
+    };
+    this.candyEgg = { t: 0, stage: 0, lx: L.x, ly: L.y, scale0: L.scale };
+    this.face(this.candy.x - c.x);
+    this.setAct("alert", { dur: 8 });
+    this.puffAboveHead("excl", 1, { life: 0.9 });
+    return true;
+  }
+
+  private updateCandyEgg(dt: number): void {
+    const eg = this.candyEgg;
+    const L = this.lizard;
+    if (!eg || !L) {
+      this.candyEgg = null;
+      this.candy = null;
+      return;
+    }
+    eg.t += dt;
+    const c = this.cat;
+    this.face((this.candy?.x ?? L.x) - c.x);
+    if (eg.stage === 0) {
+      // candy hangs in the air a beat — already at giant-mouth height
+      if (eg.t > 1.0) {
+        eg.stage = 1;
+        eg.t = 0;
+      }
+      return;
+    }
+    if (eg.stage === 1) {
+      // lizard swells in place until its mouth meets the candy
+      const k = Math.min(1, eg.t / 0.9);
+      L.scale = eg.scale0 + (2.35 - eg.scale0) * k;
+      L.x = eg.lx;
+      L.y = eg.ly;
+      L.resting = true;
+      L.moving = 0.2;
+      if (this.candy) L.flip = (this.candy.x >= L.x ? 1 : -1) as 1 | -1;
+      if (k >= 1) {
+        eg.stage = 2;
+        eg.t = 0;
+        L.eating = true;
+      }
+      return;
+    }
+    if (eg.stage === 2) {
+      // jaws open — candy (wrapper and all) disappears into the mouth
+      L.eating = true;
+      L.moving = 0.45;
+      if (this.candy && eg.t > 0.4) {
+        this.poof(this.candy.x, this.candy.y - 8);
+        this.candy = null;
+      }
+      if (eg.t > 1.05) {
+        eg.stage = 3;
+        eg.t = 0;
+        L.eating = false;
+      }
+      return;
+    }
+    // shrink back
+    const k = Math.min(1, eg.t / 0.75);
+    L.scale = 2.35 + (eg.scale0 - 2.35) * k;
+    L.eating = false;
+    if (k >= 1) {
+      L.scale = eg.scale0;
+      L.resting = true;
+      L.moving = 0;
+      L.y = this.floorY;
+      this.candyEgg = null;
+      this.candy = null;
+      this.lizardQuest(1.4);
+      this.setAct("tilt", { dur: 1.8 });
+      this.hearts(1);
+    }
   }
 
   /** Start a background surprise: the cat reacts, and the effect runs for its own length of time. */
@@ -3457,7 +3607,7 @@ export class World {
   /** Put the calm white lizard on the desk (always there in a real session). */
   ensureLizard(): void {
     if (this.lizard) return;
-    // sit out in the open near the pets; fixed size, a bit under the cat
+    // sit out in the open near the pets; same small size whether free or mouthed
     const x = clamp(this.w * (0.38 + this.rng() * 0.24), 120, this.w - 120);
     this.lizard = {
       x,
@@ -3465,12 +3615,15 @@ export class World {
       rot: 0,
       flip: this.rng() < 0.5 ? 1 : -1,
       t: 0,
-      scale: 1,
+      scale: 0.52,
       vx: 0,
       vy: 0,
       vrot: 0,
       resting: true,
       held: false,
+      carried: false,
+      riding: false,
+      eating: false,
       moving: 0,
       questT: 6 + this.rng() * 14,
       hitCool: 0,
@@ -3482,7 +3635,7 @@ export class World {
   /** Hit-box of the lizard (for grabbing and the Tauri click-through mask). */
   lizardBox(): { x0: number; y0: number; x1: number; y1: number } | null {
     const L = this.lizard;
-    if (!L) return null;
+    if (!L || L.carried || L.riding) return null;
     const s = 1.7 * L.scale;
     const hw = 55 * s;
     const hh = 28 * s;
@@ -3491,7 +3644,7 @@ export class World {
 
   grabLizard(px: number, py: number): void {
     const L = this.lizard;
-    if (!L || L.held) return;
+    if (!L || L.held || L.carried || L.riding || this.candyEgg) return;
     L.held = true;
     L.resting = false;
     L.vx = L.vy = L.vrot = 0;
@@ -3530,6 +3683,230 @@ export class World {
     L.questT = 8 + this.rng() * 16;
   }
 
+  /** Calm on the floor and free for the cat to play with. */
+  private lizardAvailable(): boolean {
+    const L = this.lizard;
+    const c = this.cat;
+    return !!L && L.resting && !L.held && !L.carried && !L.riding && !this.candyEgg && !c.carrying && !c.hugging && !this.gift && this.plain;
+  }
+
+  /** One concrete play with the lizard (for AI picks and the eggs preview buttons). */
+  static readonly LIZARD_PLAYS = ["carry", "sniff", "paw", "sitby", "nudge", "nuzzle", "lick"] as const;
+
+  /** Walk over and pick the lizard up in the mouth, stroll a bit, then put it down. */
+  startLizardCarry(force = false): boolean {
+    return this.startLizardApproach("lizardgrab", force);
+  }
+
+  /** Play with the lizard. Pass `kind` to force one move; omit to pick at random. */
+  startLizardPlay(force = false, kind?: (typeof World.LIZARD_PLAYS)[number]): boolean {
+    if (!force && !this.lizardAvailable()) return false;
+    const pick =
+      kind ??
+      this.pick<(typeof World.LIZARD_PLAYS)[number]>([
+        ["carry", 1.0],
+        ["sniff", 1.4],
+        ["paw", 1.4],
+        ["sitby", 1.3],
+        ["nudge", 1.2],
+        ["nuzzle", 1.7],
+        ["lick", 1.6],
+      ]);
+    if (pick === "carry") return this.startLizardCarry(force);
+    if (pick === "sniff") return this.startLizardApproach("lizardsniff", force);
+    if (pick === "paw") return this.startLizardApproach("lizardpaw", force);
+    if (pick === "sitby") return this.startLizardApproach("lizardsitby", force);
+    if (pick === "nudge") return this.startLizardApproach("lizardnudge", force);
+    if (pick === "nuzzle") return this.startLizardApproach("lizardnuzzle", force);
+    return this.startLizardApproach("lizardlick", force);
+  }
+
+  /** How close the cat must stand so paw / face meet the lizard's back (lie-down reach). */
+  private lizardStandGap(then: string): number {
+    if (then === "lizardpaw" || then === "lizardnudge") return 78;
+    if (then === "lizardnuzzle" || then === "lizardlick") return 70;
+    if (then === "lizardsniff" || then === "lizardgrab") return 36;
+    if (then === "lizardsitby") return 64;
+    return 48;
+  }
+
+  /** Hearts near the lizard (or mouthed lizard), like playing with the bunny. */
+  private lizardHearts(n = 1): void {
+    const L = this.lizard;
+    if (!L) {
+      this.hearts(n);
+      return;
+    }
+    for (let i = 0; i < n; i++) {
+      this.spawn(
+        "heart",
+        { x: L.x + (this.rng() - 0.5) * 36, y: L.y - 36 * L.scale - 20 - this.rng() * 18 },
+        { vx: (this.rng() - 0.5) * 40, vy: -46 - this.rng() * 36, life: 1.15 + this.rng() * 0.5, size: 0.75 + this.rng() * 0.45 },
+      );
+    }
+  }
+
+  private startLizardApproach(then: string, force: boolean): boolean {
+    const L = this.lizard;
+    const c = this.cat;
+    if (!L || c.held || c.airborne || c.surface !== "floor" || c.perch > 0) return false;
+    if (!force && !this.lizardAvailable()) return false;
+    if (c.carrying) this.dropPlush(0.3);
+    if (c.hugging) this.releaseHug();
+    if (this.gift) this.dropGift();
+    if (L.held) {
+      L.held = false;
+      this.lizardSamples = [];
+    }
+    if (L.carried) this.dropLizardCarry(0.2);
+    L.resting = true;
+    L.vx = L.vy = L.vrot = 0;
+    L.rot = 0;
+    L.walkTo = null;
+    L.y = this.floorY;
+    this.lastLizardPlay = this.time;
+    this.lastPlay = this.time;
+    const gap = this.lizardStandGap(then);
+    const dir = L.x > c.x ? 1 : -1;
+    const tx = clamp(L.x - dir * gap, 80, this.w - 80);
+    // no track: that flag is for following the bunny
+    this.setAct("walk", { tx, speed: Math.abs(tx - c.x) > 360 ? RUN : WALK * 1.25, then });
+    return true;
+  }
+
+  /** Soft contact: bat or nudge the lizard's back. */
+  private hitLizardContact(mode: "paw" | "nudge"): void {
+    const L = this.lizard;
+    const c = this.cat;
+    if (!L || L.carried || L.held || L.riding) return;
+    this.face(L.x - c.x);
+    // stand so the extended paw meets the spine
+    c.x = clamp(L.x - c.facing * this.lizardStandGap("lizardpaw"), 40, this.w - 40);
+    c.dx = c.x;
+    if (mode === "paw") {
+      L.resting = false;
+      L.vx = c.facing * (200 + this.rng() * 160);
+      L.vy = -130 - this.rng() * 80;
+      L.vrot = c.facing * 140;
+      L.walkTo = null;
+      this.lizardQuest(1.2);
+    } else {
+      // gentler prod: scoot along the floor, flip around
+      L.flip = (-L.flip) as 1 | -1;
+      L.resting = false;
+      L.vx = c.facing * (90 + this.rng() * 60);
+      L.vy = -55;
+      L.vrot = c.facing * 50;
+      L.walkTo = clamp(L.x + c.facing * (50 + this.rng() * 40), 50, this.w - 50);
+      this.spawn("excl", { x: L.x, y: L.y - 50 * L.scale }, { vy: -28, life: 0.7, size: 0.85 });
+    }
+  }
+
+  dropLizardRide(): void {
+    const L = this.lizard;
+    const c = this.cat;
+    if (!L?.riding) return;
+    const m = this.catToWorld(-10, -40);
+    L.riding = false;
+    L.resting = false;
+    L.x = clamp(m.x, 40, this.w - 40);
+    L.y = Math.min(this.floorY, m.y);
+    L.vx = c.facing * 40;
+    L.vy = -80;
+    L.vrot = 0;
+    L.rot = 0;
+  }
+
+  /**
+   * After picking the lizard up: one short stroll, a brief sit, then put it down.
+   * (Not endless mouth-carry — just a little while.)
+   */
+  private continueLizardCarry(n = 0): void {
+    const L = this.lizard;
+    if (!L?.carried) {
+      this.think();
+      return;
+    }
+    if (n <= 0) {
+      this.setAct("walk", { tx: this.randomFloorX(220), speed: CARRY, then: "lizardcarrydone", n: 1 });
+      return;
+    }
+    if (n === 1 && this.rng() < 0.45) {
+      // sometimes sit with it a moment before letting go
+      this.setAct("carrysit", { dur: 1.2 + this.rng() * 1.4, then: "lizarddrop", n: 2 });
+      return;
+    }
+    this.dropLizardCarry(0.4);
+    this.lizardQuest(1.2);
+    this.lizardHearts(1);
+    this.setAct("sit", { dur: 1.2 + this.rng() * 1 });
+  }
+
+  /** Snap the lizard into the mouth and hang it like the mouthed bunny. */
+  private pickUpLizard(): void {
+    const L = this.lizard;
+    const c = this.cat;
+    if (!L || c.carrying || c.hugging) return;
+    if (this.gift) this.dropGift();
+    L.held = false;
+    L.carried = true;
+    L.resting = false;
+    L.vx = L.vy = L.vrot = 0;
+    L.walkTo = null;
+    this.attachLizardMouth();
+    this.spawn("excl", this.catToWorld(c.pose.head[0], -150), { vy: -30, life: 0.7 });
+    this.zTimer = 0.35;
+    this.lizardHearts(2);
+    this.updateAnimName();
+  }
+
+  /** World position of the drawn mouth (same head-local spot the flower uses). */
+  private mouthWorld(): { x: number; y: number; hr: number } {
+    const c = this.cat;
+    const [hx, hy, hr] = c.pose.head;
+    const a = (hr * Math.PI) / 180;
+    const mx = 10;
+    const my = 30;
+    const m = this.catToWorld(hx + mx * Math.cos(a) - my * Math.sin(a), hy + mx * Math.sin(a) + my * Math.cos(a));
+    return { x: m.x, y: m.y, hr };
+  }
+
+  /** Keep the lizard held sideways in the mouth while the cat walks. */
+  private attachLizardMouth(): void {
+    const L = this.lizard;
+    const c = this.cat;
+    if (!L?.carried) return;
+    const m = this.mouthWorld();
+    // stay horizontal: body sticks out ahead of the jaw, a tiny bob with the head
+    L.x = m.x + c.facing * 18;
+    L.y = m.y + 4 + Math.sin(c.animT * 5) * 1.5;
+    L.flip = c.facing;
+    L.rot = Math.sin(c.animT * 5) * 4;
+    L.vx = L.vy = L.vrot = 0;
+    L.moving = 0.08;
+    L.resting = false;
+  }
+
+  /** Let the mouthed lizard go with a soft toss. */
+  dropLizardCarry(speed = 0.45): void {
+    const L = this.lizard;
+    const c = this.cat;
+    if (!L?.carried) return;
+    const m = this.mouthWorld();
+    L.carried = false;
+    L.held = false;
+    L.resting = false;
+    L.x = clamp(m.x + c.facing * 20, 40, this.w - 40);
+    L.y = Math.min(this.floorY, m.y + 10);
+    L.rot = c.facing * 40;
+    L.vx = c.facing * 90 * speed;
+    L.vy = -160 * speed;
+    L.vrot = c.facing * 80;
+    L.flip = c.facing;
+    L.walkTo = null;
+    this.updateAnimName();
+  }
+
   private updateLizard(dt: number): void {
     // always keep the white lizard on the desk — quiet mode does not hide it
     if (!this.lizard) {
@@ -3542,6 +3919,33 @@ export class World {
     L.t += dt;
     L.hitCool = Math.max(0, L.hitCool - dt);
     L.questT -= dt;
+
+    if (L.carried) {
+      // drop if the cat can't keep holding it
+      if (c.held || c.airborne || c.surface !== "floor" || c.carrying || c.hugging) {
+        this.dropLizardCarry(0.55);
+        return;
+      }
+      this.attachLizardMouth();
+      // affection while mouth-carrying — same heart cadence as bunny cuddles
+      this.zTimer -= dt;
+      if (this.zTimer <= 0) {
+        this.zTimer = 0.85 + this.rng() * 0.55;
+        this.lizardHearts(1);
+      }
+      return;
+    }
+
+    if (L.riding) {
+      // ride play removed — clear any leftover state
+      this.dropLizardRide();
+      return;
+    }
+
+    if (this.candyEgg) {
+      this.updateCandyEgg(dt);
+      return;
+    }
 
     if (L.held) {
       L.moving = 0.4;
@@ -3643,7 +4047,20 @@ export class World {
    * Demo page hook: show one behaviour on demand.
    * "belly": rolls onto its back. "bellybunny": the same, with the bunny climbing onto its tummy.
    */
-  preview(kind: "belly" | "bellybunny" | "hangpeek"): boolean {
+  preview(
+    kind:
+      | "belly"
+      | "bellybunny"
+      | "hangpeek"
+      | "lizardcarry"
+      | "lizardsniff"
+      | "lizardpaw"
+      | "lizardsitby"
+      | "lizardnudge"
+      | "lizardnuzzle"
+      | "lizardlick"
+      | "lizardcandy",
+  ): boolean {
     const c = this.cat;
     if (c.held || c.airborne || c.surface !== "floor" || c.perch > 0) return false;
     this.waiting = false;
@@ -3652,11 +4069,64 @@ export class World {
       this.startHangPeek();
       return true;
     }
+    if (kind === "lizardcandy") {
+      this.ensureLizard();
+      const L = this.lizard!;
+      if (L.carried) this.dropLizardCarry(0.2);
+      if (L.riding) this.dropLizardRide();
+      if (c.carrying) this.dropPlush(0.3);
+      // reset any in-flight gulp so the demo can restart cleanly
+      this.candyEgg = null;
+      this.candy = null;
+      L.eating = false;
+      L.scale = 0.52;
+      L.x = clamp(c.x + c.facing * 90, 140, this.w - 140);
+      L.y = this.floorY;
+      L.flip = c.facing;
+      return this.startLizardCandy();
+    }
+    if (
+      kind === "lizardcarry" ||
+      kind === "lizardsniff" ||
+      kind === "lizardpaw" ||
+      kind === "lizardsitby" ||
+      kind === "lizardnudge" ||
+      kind === "lizardnuzzle" ||
+      kind === "lizardlick"
+    ) {
+      this.ensureLizard();
+      const L = this.lizard!;
+      if (L.carried) this.dropLizardCarry(0.2);
+      if (L.riding) this.dropLizardRide();
+      if (c.carrying) this.dropPlush(0.3);
+      if (c.hugging) this.releaseHug();
+      if (this.gift) this.dropGift();
+      L.held = false;
+      L.carried = false;
+      L.riding = false;
+      L.resting = true;
+      L.vx = L.vy = L.vrot = 0;
+      L.rot = 0;
+      L.walkTo = null;
+      // park at the contact gap and fire the arrive handler immediately (skip the walk for demos)
+      const then = kind === "lizardcarry" ? "lizardgrab" : kind;
+      const gap = kind === "lizardcarry" ? 70 : this.lizardStandGap(then);
+      L.x = clamp(c.x + c.facing * gap, 80, this.w - 80);
+      L.y = this.floorY;
+      this.lastLizardPlay = this.time;
+      this.lastPlay = this.time;
+      this.face(L.x - c.x);
+      c.x = clamp(L.x - c.facing * gap, 40, this.w - 40);
+      c.dx = c.x;
+      this.arrive({ ...blankAct("walk", 0), then });
+      return true;
+    }
     if (kind === "belly") {
       this.setAct("belly", { dur: 9 });
     } else {
       if (c.carrying) this.dropPlush(0.3);
       if (c.hugging) this.releaseHug();
+      if (this.lizard?.carried) this.dropLizardCarry(0.3);
       const p = this.plush;
       p.present = true;
       p.mode = "free";
@@ -3783,6 +4253,28 @@ export class World {
         if (this.firstEggT <= 0) {
           this.firstEggT = 1e12;
           if (!this.egg()) this.eggPending = Math.max(this.eggPending, 60);
+        }
+      }
+      // lizard + wrapped candy: once, within the first two minutes
+      if (this.lizardCandyT < 1e11) {
+        this.lizardCandyT -= dt;
+        if (this.lizardCandyT <= 0) {
+          this.lizardCandyT = 1e12;
+          if (!this.egg("lizardcandy")) this.lizardCandyT = 8;
+        }
+      }
+      // boot: mouth-carry the lizard within the first minute
+      if (this.lizardBootCarryT < 1e11) {
+        this.lizardBootCarryT -= dt;
+        if (this.lizardBootCarryT <= 0) {
+          this.lizardBootCarryT = 1e12;
+          if (!this.startLizardCarry(true)) this.lizardBootCarryT = 4;
+        }
+      }
+      // at least one lizard interaction every five minutes
+      if (this.time - this.lastLizardPlay > 300 && this.eggReady() && !this.lizard?.carried) {
+        if (!this.startLizardPlay(true)) {
+          // keep trying next frames while overdue
         }
       }
     }
@@ -3981,6 +4473,32 @@ export class World {
     }
     if (then === "socialise") {
       if (!this.socialise()) this.think();
+      return;
+    }
+    if (then === "lizardpickup") {
+      const L = this.lizard;
+      if (!L || L.held || Math.abs(L.x - this.cat.x) > 160) {
+        this.think();
+        return;
+      }
+      this.face(L.x - this.cat.x);
+      this.pickUpLizard();
+      if (!L.carried) {
+        this.think();
+        return;
+      }
+      this.continueLizardCarry(0);
+      return;
+    }
+    if (then === "lizardmore") {
+      this.continueLizardCarry(a.n || 0);
+      return;
+    }
+    if (then === "lizarddrop") {
+      this.dropLizardCarry(0.4);
+      this.lizardQuest(1.2);
+      this.lizardHearts(1);
+      this.setAct("sit", { dur: 1.4 + this.rng() * 0.8 });
       return;
     }
     if (then === "greet") {
@@ -4529,6 +5047,34 @@ export class World {
         }
         break;
       }
+      case "groundpaw": {
+        if (a.stage === 0 && a.t > 0.32) {
+          a.stage = 1;
+          this.hitLizardContact(a.then === "lizardnudgehit" ? "nudge" : "paw");
+          this.lizardHearts(1);
+        }
+        if (a.t >= a.dur) this.setAct("sit", { dur: 0.7 + this.rng() * 0.5 });
+        break;
+      }
+      case "floornuzzle":
+      case "backlick": {
+        const L = this.lizard;
+        if (!L || L.held || L.carried || L.riding) {
+          this.think();
+          break;
+        }
+        this.face(L.x - c.x);
+        this.zTimer -= dt;
+        if (this.zTimer <= 0) {
+          this.zTimer = a.k === "backlick" ? 0.55 : 0.7;
+          this.lizardHearts(1);
+        }
+        if (a.t >= a.dur) {
+          this.lizardHearts(a.k === "backlick" ? 1 : 2);
+          this.setAct("purr", { dur: 1.6 });
+        }
+        break;
+      }
       case "watch": {
         const p = this.plush;
         this.face(p.x - c.x);
@@ -4557,11 +5103,17 @@ export class World {
         break;
       }
       case "carrysit":
-        if (a.t >= a.dur) this.finishCarry();
+        if (a.t >= a.dur) {
+          if (a.then === "lizarddrop" || a.then === "lizardmore") this.endAct();
+          else this.finishCarry();
+        }
         break;
       case "shake":
         if (a.t >= a.dur) {
-          if (this.rng() < 0.5) this.startWear();
+          if (this.lizard?.carried) {
+            if (a.then === "lizardmore") this.endAct();
+            else this.continueLizardCarry(a.n || 0);
+          } else if (this.rng() < 0.5) this.startWear();
           else {
             this.dropPlush(0.5);
             this.setAct("sit", { dur: 1.2, then: "socialise" });
@@ -5002,6 +5554,99 @@ export class World {
       case "grabnow":
         this.face(this.plush.x - c.x);
         this.setAct("grab", { dur: 0.6 });
+        break;
+      case "lizardgrab": {
+        const L = this.lizard;
+        if (!L || L.held || L.carried) {
+          this.think();
+          break;
+        }
+        this.face(L.x - c.x);
+        c.x = clamp(L.x - c.facing * this.lizardStandGap("lizardgrab"), 40, this.w - 40);
+        c.dx = c.x;
+        // same sniff-and-scoop beat as picking up the bunny
+        this.setAct("sniff", { dur: 0.55, then: "lizardpickup" });
+        break;
+      }
+      case "lizardsniff": {
+        const L = this.lizard;
+        if (!L || L.held || L.carried) {
+          this.think();
+          break;
+        }
+        this.face(L.x - c.x);
+        c.x = clamp(L.x - c.facing * this.lizardStandGap("lizardsniff"), 40, this.w - 40);
+        c.dx = c.x;
+        this.setAct("sniff", { dur: 1.6 + this.rng() * 1.2 });
+        this.lizardQuest(1.1);
+        this.lizardHearts(1);
+        break;
+      }
+      case "lizardpaw": {
+        const L = this.lizard;
+        if (!L || L.held || L.carried || L.riding) {
+          this.think();
+          break;
+        }
+        this.face(L.x - c.x);
+        c.x = clamp(L.x - c.facing * this.lizardStandGap("lizardpaw"), 40, this.w - 40);
+        c.dx = c.x;
+        this.setAct("groundpaw", { dur: 1.25, then: "lizardpawhit", stage: 0 });
+        break;
+      }
+      case "lizardsitby": {
+        const L = this.lizard;
+        if (!L || L.held || L.carried || L.riding) {
+          this.think();
+          break;
+        }
+        this.face(L.x - c.x);
+        c.x = clamp(L.x - c.facing * this.lizardStandGap("lizardsitby"), 40, this.w - 40);
+        c.dx = c.x;
+        this.setAct(this.rng() < 0.5 ? "sit" : "loaf", { dur: 3.5 + this.rng() * 4 });
+        this.lizardHearts(2);
+        break;
+      }
+      case "lizardnudge": {
+        const L = this.lizard;
+        if (!L || L.held || L.carried || L.riding) {
+          this.think();
+          break;
+        }
+        this.face(L.x - c.x);
+        c.x = clamp(L.x - c.facing * this.lizardStandGap("lizardnudge"), 40, this.w - 40);
+        c.dx = c.x;
+        this.setAct("groundpaw", { dur: 1.05, then: "lizardnudgehit", stage: 0 });
+        break;
+      }
+      case "lizardnuzzle": {
+        const L = this.lizard;
+        if (!L || L.held || L.carried || L.riding) {
+          this.think();
+          break;
+        }
+        this.face(L.x - c.x);
+        c.x = clamp(L.x - c.facing * this.lizardStandGap("lizardnuzzle"), 40, this.w - 40);
+        c.dx = c.x;
+        this.zTimer = 0.15;
+        this.setAct("floornuzzle", { dur: 2.8 + this.rng() * 1.6, n: 0 });
+        break;
+      }
+      case "lizardlick": {
+        const L = this.lizard;
+        if (!L || L.held || L.carried || L.riding) {
+          this.think();
+          break;
+        }
+        this.face(L.x - c.x);
+        c.x = clamp(L.x - c.facing * this.lizardStandGap("lizardlick"), 40, this.w - 40);
+        c.dx = c.x;
+        this.zTimer = 0.2;
+        this.setAct("backlick", { dur: 3.2 + this.rng() * 1.4, n: 0 });
+        break;
+      }
+      case "lizardcarrydone":
+        this.continueLizardCarry(a.n || 0);
         break;
       case "alert":
         this.setAct("alert", { dur: 1.8 });
@@ -5608,7 +6253,9 @@ export class World {
     // pose: damped springs chase the animation's target pose
     const tgt = catTarget(c.anim, { t: c.animT, ph: c.ph, air: c.air, jumpStage: c.jumpStage, v: c.v });
     this.varyTail(tgt.pose.tail, c.anim, dt);
-    c.pose = stepPoseSpring(c.pose, c.poseVel, tgt.pose, dt);
+    // lizard floor plays need a snappy settle so the paw / cheek land on the spine, not lag into a floor scrape
+    const poseRate = c.anim === "groundpaw" || c.anim === "floornuzzle" || c.anim === "backlick" ? 2.4 : 1;
+    c.pose = stepPoseSpring(c.pose, c.poseVel, tgt.pose, dt, poseRate);
     const noBlink = tgt.eyes === "closed" || tgt.eyes === "love";
     // the eyes follow the pointer when it is around
     if (this.time - this.cursorSeen < 0.6 && !c.held && (c.act.k === "sit" || c.act.k === "lie" || c.act.k === "loaf" || c.act.k === "alert" || c.act.k === "tilt" || c.act.k === "look")) {

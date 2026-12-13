@@ -964,7 +964,7 @@ describe("surprises", () => {
 describe("rig", () => {
   const anims: CatAnim[] = [
     "sit", "walk", "run", "lie", "sleep", "groom", "sniff", "jump",
-    "stalk", "stretch", "swat", "alert", "happy", "carry_walk", "carry_sit", "hug", "hug_sleep", "held",
+    "stalk", "stretch", "swat", "groundpaw", "floornuzzle", "backlick", "alert", "happy", "carry_walk", "carry_sit", "hug", "hug_sleep", "held",
     "yawn", "loaf", "splat", "ball", "knead", "belly", "scratch", "sneeze", "peek", "dance", "chase", "startle", "purr", "tilt", "doze", "nuzzle", "lick", "boop", "tailtease", "hiccup", "butterfly", "shake",
     "beg", "bow", "wave", "meow", "facewash", "pillow", "highfive", "proud", "lookdown", "typewatch", "typehelp", "skywatch", "meh",
   ];
@@ -1152,6 +1152,58 @@ describe("background decor, the lizard and gifts", () => {
     });
     expect(landed).toBe(true);
   });
+
+  it("the cat picks the lizard up in its mouth, walks with it, then sets it down", () => {
+    const w = calm(11);
+    w.ensureLizard();
+    w.cat.x = 400;
+    w.cat.y = w.floorY;
+    const L = w.lizard!;
+    L.x = 520;
+    L.y = w.floorY;
+    L.resting = true;
+    L.held = false;
+    L.carried = false;
+    expect(w.startLizardCarry(true)).toBe(true);
+    let carried = false;
+    let dropped = false;
+    run(w, 22, (world) => {
+      if (world.lizard?.carried) carried = true;
+      if (carried && world.lizard && !world.lizard.carried) dropped = true;
+      expect(finite(world)).toBe(true);
+    });
+    expect(carried).toBe(true);
+    expect(dropped).toBe(true);
+    expect(w.lizard!.carried).toBe(false);
+  }, 30000);
+
+  it("the cat also plays with the lizard on the floor without always carrying it", () => {
+    for (const kind of ["sniff", "paw", "sitby", "nudge", "nuzzle"] as const) {
+      const w = calm(40);
+      w.ensureLizard();
+      w.cat.x = 400;
+      w.cat.y = w.floorY;
+      const L = w.lizard!;
+      L.x = 460;
+      L.y = w.floorY;
+      L.resting = true;
+      L.held = false;
+      L.carried = false;
+      expect(w.startLizardPlay(true, kind)).toBe(true);
+      // lie-down paw / cheek stop farther out so contact meets the spine
+      const near = kind === "sitby" || kind === "nuzzle" || kind === "paw" || kind === "nudge" ? 100 : 50;
+      let close = false;
+      let hit = kind !== "paw" && kind !== "nudge";
+      run(w, 10, (world) => {
+        const lz = world.lizard!;
+        if (Math.abs(lz.x - world.cat.x) < near) close = true;
+        if (!lz.resting || lz.walkTo !== null) hit = true;
+        expect(finite(world)).toBe(true);
+      });
+      expect(close, kind).toBe(true);
+      expect(hit, kind).toBe(true);
+    }
+  }, 30000);
 
   it("the cat picks a flower and lays it down in front of the bunny", () => {
     let given = 0;

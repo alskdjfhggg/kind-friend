@@ -26,6 +26,9 @@ export type CatAnim =
   | "stalk"
   | "stretch"
   | "swat"
+  | "groundpaw"
+  | "floornuzzle"
+  | "backlick"
   | "alert"
   | "happy"
   | "carry_walk"
@@ -462,6 +465,48 @@ function catPose(anim: CatAnim, c: CatCtx): CatTarget {
       p.ears = ears(-4, 2);
       p.tail[4] = sin(t * 12) * 10;
       return { pose: p, eyes: "wide", tongue: 0 };
+    }
+    case "groundpaw": {
+      // lie low; paw arcs DOWN onto the short lizard's back ridge (not a floor scrape)
+      const p = clone(BASE.lie);
+      const k = (t * 3.8) % 1;
+      const out = k < 0.4 ? sm(k / 0.4) : 1 - sm((k - 0.4) / 0.6);
+      p.head = [54 + out * 4, -48, 4 + out * 6];
+      // raised hip → foot lands on the spine crest (~-24)
+      p.legs[12] = 34;
+      p.legs[13] = -38;
+      p.legs[14] = 50 + out * 30;
+      p.legs[15] = -24;
+      p.ears = ears(-2, 4);
+      p.tail[4] = sin(t * 10) * 8;
+      p.mouth = out * 0.35;
+      return { pose: p, eyes: "wide", tongue: 0 };
+    }
+    case "floornuzzle": {
+      // cheek presses onto the lizard's back crest (above the floor)
+      const p = clone(BASE.lie);
+      const k = sm(Math.min(1, t / 0.4));
+      const r = sin(t * 4.5) * k;
+      p.chest[0] += 10 * k;
+      // cheek height ≈ spine crest; rub along it
+      p.head = [60 + 18 * k + r * 3, -36 + 10 * k - r * 1.5, 10 + 20 * k + r * 10];
+      p.ears = ears(-8 * k, 10 * k);
+      p.blush = 0.75 * k;
+      p.tail = [-70, -22, 100, -10, sin(t * 1.5) * 10];
+      return { pose: p, eyes: k > 0.55 ? "closed" : "half", tongue: 0 };
+    }
+    case "backlick": {
+      // tongue strokes the lizard's back crest
+      const p = clone(BASE.lie);
+      const k = sm(Math.min(1, t / 0.45));
+      const gate = sm(sin(t * 1.35) * 3 + 1.2);
+      const u = (t * 3) % 1;
+      const lick = gate * (u < 0.4 ? sm(u / 0.4) : 1 - sm((u - 0.4) / 0.4));
+      p.chest[0] += 8 * k;
+      p.head = [58 + 14 * k + lick * 4, -38 + 10 * k + lick * 2, 8 + 16 * k + lick * 12];
+      p.ears = ears(-4, 6);
+      p.tail = [-70, -22, 100, -10, sin(t * 1.8) * 8];
+      return { pose: p, eyes: k > 0.5 ? "closed" : "half", tongue: k > 0.65 && lick > 0.15 ? 8 + lick * 10 : 0 };
     }
     case "alert": {
       const p = clone(BASE.sit);

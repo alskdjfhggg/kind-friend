@@ -30,13 +30,37 @@ const EGGS: { kind: EggKind; name: string; note: string }[] = [
   { kind: "fireflies", name: "萤火虫夜", note: "一群萤火虫在屏幕上飞，猫跟着看" },
   { kind: "snowfall", name: "大雪", note: "雪下得很大，猫会打喷嚏" },
   { kind: "static", name: "坏电视", note: "整屏无规律雪花，大约五秒，然后恢复" },
+  { kind: "lizardcandy", name: "蜥蜴吃糖", note: "包装糖果出现，蜥蜴变大张嘴连包装吃掉（开场两分钟内也会触发）" },
 ];
 
 /** Behaviours to look at on their own (not surprises). */
-const PREVIEWS: { kind: "belly" | "bellybunny" | "hangpeek"; name: string; note: string }[] = [
+const PREVIEWS: {
+  kind:
+    | "belly"
+    | "bellybunny"
+    | "hangpeek"
+    | "lizardcarry"
+    | "lizardsniff"
+    | "lizardpaw"
+    | "lizardsitby"
+    | "lizardnudge"
+    | "lizardnuzzle"
+    | "lizardlick"
+    | "lizardcandy";
+  name: string;
+  note: string;
+}[] = [
   { kind: "belly", name: "翻肚皮", note: "翻过来躺着，脖子和身体之间不再凹陷" },
   { kind: "bellybunny", name: "翻肚皮+兔子", note: "翻肚皮时兔子跳上肚子趴着" },
   { kind: "hangpeek", name: "倒挂偷看", note: "挂在屏幕顶边，倒着往下看" },
+  { kind: "lizardcarry", name: "叼蜥蜴", note: "叼着走一小段，一路冒爱心，过一会放下" },
+  { kind: "lizardsniff", name: "闻蜥蜴", note: "凑近闻一闻，冒爱心" },
+  { kind: "lizardpaw", name: "拍蜥蜴", note: "爪子拍到后背，冒爱心" },
+  { kind: "lizardnudge", name: "拨弄蜥蜴", note: "爪子拨后背，冒爱心" },
+  { kind: "lizardnuzzle", name: "蹭蜥蜴", note: "脸蹭后背，冒爱心" },
+  { kind: "lizardlick", name: "舔蜥蜴", note: "低头舔后背，冒爱心" },
+  { kind: "lizardsitby", name: "挨着坐", note: "坐到旁边陪着，冒爱心" },
+  { kind: "lizardcandy", name: "蜥蜴吃糖", note: "包装糖出现在嘴齐平的空中，变大后连包装吃掉" },
 ];
 
 /** Background things, as the right-click menu adds them. */
@@ -105,6 +129,8 @@ async function waitDone(w: World, kind: EggKind, ms = 45000): Promise<void> {
       w["ambient"] !== null ||
       w.decor.some((d) => d.temp) ||
       w["gift"] !== null ||
+      w["candyEgg"] !== null ||
+      w.candy !== null ||
       c.act.k === "melt" ||
       c.act.k === "glitch" ||
       c.act.k === "void" ||
@@ -124,6 +150,9 @@ export function Eggs() {
     const w = new World(Math.random, window.innerWidth / viewScale(), window.innerHeight / viewScale());
     w["eggMean"] = 1e12;
     w["firstEggT"] = 1e12;
+    w["lizardCandyT"] = 1e12;
+    w["lizardBootCarryT"] = 1e12;
+    w["lastLizardPlay"] = 1e12;
     (window as unknown as { __world: World }).__world = w;
     return w;
   });

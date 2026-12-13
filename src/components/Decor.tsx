@@ -1204,14 +1204,14 @@ export const DecorArt = memo(function DecorArt({ kind, v, frame, layer }: { kind
 
 /* --------------------------------------------------------------- lizard */
 /** A white lizard with red eyes, head to the right, feet on the line y = 0. */
-export const LizardArt = memo(function LizardArt({ frame, moving }: { frame: number; moving: number }) {
+export const LizardArt = memo(function LizardArt({ frame, moving, eating = false }: { frame: number; moving: number; eating?: boolean }) {
   const t = frame / 14;
   const santa = festive.santa;
   return (
     <Art
       w={190}
       h={santa ? 100 : 60}
-      dep={`${frame}:${moving.toFixed(1)}:${santa ? 1 : 0}`}
+      dep={`${frame}:${moving.toFixed(1)}:${santa ? 1 : 0}:${eating ? 1 : 0}`}
       draw={(s) => {
         const run = moving;
         const ph = t * 16 * run;
@@ -1247,7 +1247,16 @@ export const LizardArt = memo(function LizardArt({ frame, moving }: { frame: num
           ell(c, 2, -8, 20, 3);
           for (let i = 0; i < 5; i++) ell(c, -14 + i * 8, -21, 2.2, 1.6);
         }, shade);
-        s.fill((c) => c.fillRect(40, -14, 4, 1.5), "#8a8aa6");
+        if (eating) {
+          // jaws wide open for the candy gulp
+          s.fill((c) => {
+            ell(c, 42, -12, 9, 7);
+            c.fillRect(38, -14, 12, 5);
+          }, "#3a2030");
+          s.fill((c) => ell(c, 46, -10, 4, 2.5), "#ff6a8a");
+        } else {
+          s.fill((c) => c.fillRect(40, -14, 4, 1.5), "#8a8aa6");
+        }
         if (santa) {
           // sit on the crown; eye is stamped after so the brim never clips it
           const hx = 26;
@@ -1264,6 +1273,66 @@ export const LizardArt = memo(function LizardArt({ frame, moving }: { frame: num
           const [ax, ay] = s.toArt(30, -18);
           s.stamp(["rr", "rr"], ax, ay, { r: "#ff1f3a" });
         }
+      }}
+    />
+  );
+});
+
+/** Hard candy still sealed in a twisted wrapper — big and readable in the air. */
+export const CandyArt = memo(function CandyArt() {
+  return (
+    <Art
+      w={120}
+      h={64}
+      dep="candy2"
+      draw={(s) => {
+        const cy = -18;
+        // left / right twisted wrapper frills
+        s.sprite(
+          [
+            part("#fff6e8", (c) => {
+              poly(c, [
+                [-52, cy - 2],
+                [-22, cy - 14],
+                [-22, cy + 10],
+                [-52, cy + 6],
+                [-46, cy + 2],
+                [-54, cy - 2],
+                [-44, cy - 6],
+              ]);
+              poly(c, [
+                [52, cy - 2],
+                [22, cy - 14],
+                [22, cy + 10],
+                [52, cy + 6],
+                [46, cy + 2],
+                [54, cy - 2],
+                [44, cy - 6],
+              ]);
+            }),
+          ],
+          "#c9b8a0",
+        );
+        // wrapper body (striped, clearly packaged)
+        s.sprite([part("#ff3b5c", (c) => ell(c, 0, cy, 26, 16))], "#a01830");
+        s.fill((c) => ell(c, 0, cy, 26, 16), "#ff3b5c");
+        s.fill((c) => {
+          c.fillRect(-18, cy - 12, 8, 24);
+          c.fillRect(-4, cy - 12, 8, 24);
+          c.fillRect(10, cy - 12, 8, 24);
+        }, "#ffe14a");
+        // seam / twist rings where frill meets body
+        s.fill((c) => {
+          ell(c, -22, cy, 4, 11);
+          ell(c, 22, cy, 4, 11);
+        }, "#fff0d4");
+        s.fill((c) => {
+          c.fillRect(-50, cy - 1, 28, 2);
+          c.fillRect(22, cy - 1, 28, 2);
+        }, "#e8dcc8");
+        // candy shine
+        s.fill((c) => ell(c, -8, cy - 8, 7, 3.5), "#ffffff");
+        s.fill((c) => ell(c, 6, cy + 4, 4, 2), "#ff8aa0");
       }}
     />
   );
